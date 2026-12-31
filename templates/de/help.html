@@ -11,6 +11,14 @@
 <li>Ab zwei Ladern erscheint oben auf jeder Seite ein Umschalter, auch auf der Handy-Seite.</li>
 <li>Der erste Lader hat in Loxone die Adressen <code>goe/…</code>, der zweite <code>goe/2/…</code> und so weiter. Hol dir für jeden die eigenen Vorlagen auf der Seite „Loxone“.</li>
 <li>Beim Löschen entfernt das Plugin Zugang und Ladeverlauf dieses Laders. Die Nummer wird frei, und der nächste neue Lader bekommt sie samt den Adressen in Loxone.</li></ul></section>
+<section class="ds-card"><h2 class="ds-title">Gemeinsame Stromgrenze</h2>
+<ul><li>Ab zwei Ladern kannst du in den „Einstellungen“ eine Grenze in Ampere eintragen, die für alle zusammen gilt. Laden mehrere Autos, teilt das Plugin den Strom gleichmäßig auf. Ist ein Auto fertig, bekommt das andere mehr.</li>
+<li>Den gewünschten Ladestrom stellst du weiter pro Lader ein, hier oder über Loxone. Er ist dann die Obergrenze. Änderungen in der go-e App überschreibt das Plugin.</li>
+<li>Das Plugin weiß nicht, an welcher Phase ein Lader hängt. Es rechnet so, als wären alle an derselben.</li>
+<li>Startet ein Auto, kann die Summe kurz über der Grenze liegen, meist unter einer Minute.</li>
+<li>Ist ein Lader nicht erreichbar, rechnet das Plugin mit seinem letzten Ladestrom. Die anderen laden dann mit mindestens 6 A, auch wenn die Grenze dadurch überschritten wird. Du siehst dann einen Hinweis.</li>
+<li>Der Verbrauch im Haus ist nicht eingerechnet. Die Grenze ersetzt weder Sicherungen noch ein vorgeschriebenes Lastmanagement.</li>
+<li>Schalte die Grenze aus, bevor du das Plugin entfernst. Dann bekommt jeder Lader seinen gewünschten Strom zurück.</li></ul></section>
 <section class="ds-card"><h2 class="ds-title">Handy-Seite</h2>
 <ol><li>In den „Einstellungen“ die Handy-Seite einschalten und speichern.</li><li>Den QR-Code mit der Kamera des Handys scannen. Das Handy muss im WLAN zu Hause sein.</li><li>Für ein Symbol wie bei einer App: am iPhone in Safari „Teilen“, „Zum Home-Bildschirm“, bei Android im Browsermenü „Zum Startbildschirm hinzufügen“.</li></ol>
 <p>Unterwegs geht die Seite nur über ein VPN nach Hause. Richte dafür keine Portweiterleitung im Router ein, sonst ist der LoxBerry aus dem Internet erreichbar.</p>

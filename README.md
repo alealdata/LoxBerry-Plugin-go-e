@@ -5,6 +5,8 @@ Bindet eine go-e Wallbox (Gemini, Gemini flex, HOMEfix ab Firmware 052) in Loxon
 **[Demo ansehen](https://alealdata.github.io/LoxBerry-Plugin-go-e/)** · **[Anleitung für die Energie AG: API-Key freischalten](https://alealdata.github.io/LoxBerry-Plugin-go-e/energie-ag.html)**
 
 - **Mehrere Lader:** bis zu 8 Wallboxen hinzufügen, umschalten und löschen, jede mit eigenen Loxone-Adressen und eigenem Verlauf
+- **Gesamtkosten:** Kosten und Energie aller Lader pro Monat, zusammen und einzeln
+- **Gemeinsame Stromgrenze:** teilt den Ladestrom auf, wenn mehrere Autos laden
 - **Werte:** Ladeleistung, Ströme und Spannungen je Phase, Fahrzeugstatus, geladene Energie, Zählerstand, eingestellter und erlaubter Strom, Temperatur, Fehler, Grund für Laden oder Nichtladen
 - **Befehle:** starten, stoppen, Automatik, Ladestrom, 1-/3-phasig, Energielimit, Lademodus (Eco, Basic, Daily Trip)
 - **Ladeverlauf:** Energie, Dauer und Kosten je Ladung und Monat, mit festem Strompreis oder dem aktuellen Preis über MQTT (etwa aus dem Plugin Strommanager)

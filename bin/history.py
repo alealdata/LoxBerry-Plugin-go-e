@@ -83,6 +83,20 @@ class History:
         return this, [dict(out[k], month=k) for k in sorted(out, reverse=True)][:count]
 
 
+def total(lists, count=12):
+    """the months of several chargers added up, newest first"""
+    out = {}
+    for m in (m for months in lists for m in months):
+        t = out.setdefault(m["month"], {"month": m["month"], "n": 0, "kwh": 0, "eur": None})
+        t["n"] += m["n"]
+        t["kwh"] = round(t["kwh"] + m["kwh"], 2)
+        if m["eur"] is not None:
+            t["eur"] = round((t["eur"] or 0) + m["eur"], 2)
+        if m.get("part"):
+            t["part"] = True
+    return [out[k] for k in sorted(out, reverse=True)][:count]
+
+
 def entry(o, end):
     """costs are None if the price was not known for the whole charge"""
     return {"start": int(o["start"]), "end": int(end), "kwh": round(o["wh"] / 1000, 2), "eur": round(o["eur"], 2) if o["unpriced"] < MIN_WH else None, "secs": int(o["secs"]), "late": bool(o.get("late"))}

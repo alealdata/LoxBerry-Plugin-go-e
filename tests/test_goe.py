@@ -473,6 +473,145 @@ class Several(Base):
             self.assertNotIn("box=", self.ask("template", kind=kind, base="http://192.0.2.1", box=1)["xml"])
 
 
+class Limit(Base):
+    """two chargers of their own, 20 A together"""
+    def setUp(self):
+        super().setUp()
+        self.now = time.time()
+        p = mock.patch("time.time", lambda: self.now)
+        p.start()
+        self.addCleanup(p.stop)
+        self.boxes = [self.box, fake.Box()]
+        self.addCleanup(self.boxes[1].close)
+        for b in self.boxes:
+            b.cloud = False
+        self.s.cfg["chargers"] = [{"id": i + 1, "name": "", "mode": "local", "serial": "", "token": "", "address": b.url[7:]} for i, b in enumerate(self.boxes)]
+        self.s.units = [goe.Unit(self.s, e) for e in self.s.cfg["chargers"]]
+        self.s.start_units = lambda: None
+
+    def go(self, seconds=60, step=2):
+        for _ in range(seconds // step):
+            self.now += step
+            for u in self.s.units:
+                u.step()
+
+    def amps(self):
+        return [b.data["amp"] for b in self.boxes]
+
+    def on(self, amp=20):
+        self.go(4)
+        r = self.ask("save_limit", enabled=True, amp=str(amp))
+        self.assertTrue(r["ok"], r)
+
+    def test_split(self):
+        sh = goe.share.share
+        self.assertEqual(sh(20, {1: 16, 2: 16}, {}, {}), {1: 10, 2: 10})
+        self.assertEqual(sh(21, {1: 16, 2: 16}, {}, {}), {1: 11, 2: 10})
+        self.assertEqual(sh(20, {1: 16, 2: 8}, {}, {}), {1: 12, 2: 8})
+        self.assertEqual(sh(20, {1: 16}, {2: 16}, {}), {1: 16, 2: 6})
+        self.assertEqual(sh(20, {}, {1: 16, 2: 16}, {}), {1: 10, 2: 10})
+        self.assertEqual(sh(20, {1: 16}, {}, {2: 16}), {1: 6})
+        self.assertEqual(sh(20, {1: 16}, {}, {2: 8}), {1: 12})
+        for total in range(18, 60):
+            r = sh(total, {1: 16, 2: 32, 3: 6}, {}, {})
+            self.assertTrue(sum(r.values()) <= total and min(r.values()) >= 6 and r[3] == 6, (total, r))
+
+    def test_two_cars_then_one(self):
+        self.on()
+        self.go()
+        self.assertEqual(self.amps(), [10, 10])
+        self.boxes[1].data["car"] = 4
+        self.go()
+        self.assertEqual(self.amps(), [16, 6])
+        self.boxes[1].data["car"] = 2
+        self.go()
+        self.assertEqual(self.amps(), [10, 10])
+        self.assertTrue(self.ask("save_limit", enabled=False, amp="20")["ok"])
+        self.go()
+        self.assertEqual((self.amps(), [u.wish for u in self.s.units]), ([16, 16], [None, None]))
+
+    def test_first_down_then_up(self):
+        self.boxes[1].data.update(car=1)
+        self.on()
+        self.go()
+        self.assertEqual(self.amps(), [16, 6])
+        self.boxes[1].data["car"] = 2
+        self.s.units[1].next_poll = 0
+        self.now += 6
+        self.s.units[1].step()                                # sees the car, but the other one still has 16 A
+        self.s.units[1].step()
+        self.assertEqual(self.amps(), [16, 6])
+        self.s.units[0].step()
+        self.assertEqual(self.amps(), [10, 6])
+        self.go()
+        self.assertEqual(self.amps(), [10, 10])
+
+    def test_wish(self):
+        self.on()
+        self.go()
+        self.ask("command", box=2, do="amp", value="7")
+        self.go()
+        self.assertEqual(self.amps(), [13, 7])
+        d = self.ask("get", box=1)
+        self.assertEqual((d["share"]["wish"], d["share"]["total"], d["share"]["used"], d["last_cmd"]), (16, 20, 20, None))
+        self.s.save_history(True)
+        self.assertEqual([u.wish for u in goe.Service().units], [16, 7])
+        self.boxes[0].data["amp"] = 16                          # changed in the app: put back
+        self.go(120)
+        self.assertEqual(self.amps(), [13, 7])
+
+    def test_unreachable_counts_with_its_current(self):
+        self.on()
+        self.go()
+        self.boxes[1].code = 500
+        self.boxes[0].data["car"] = 1
+        self.go(400)
+        self.assertEqual(self.amps(), [10, 10])
+        self.assertEqual(self.ask("get", box=1)["share"]["missing"], ["Garage"])
+        self.boxes[1].code = 0
+        self.boxes[1].data["car"] = 1
+        self.boxes[0].data["car"] = 2
+        self.go(400)
+        self.assertEqual(self.amps(), [16, 6])
+
+    def test_nothing_before_everybody_answered(self):
+        self.s.cfg["limit"] = {"enabled": True, "amp": 20}
+        self.s.units[0].poll()
+        self.assertEqual(self.s.units[0].pending, {})
+
+    def test_refused_and_off(self):
+        self.go(4)
+        for amp in ("11", "20.5", "", "999"):
+            self.assertFalse(self.ask("save_limit", enabled=True, amp=amp)["ok"], amp)
+        self.on(12)
+        self.assertIn("18 A", self.ask("save_charger", mode="local", address="127.0.0.1:9", anyway=True)["error"])
+        self.s.cfg["control"] = False
+        self.assertFalse(self.ask("save_limit", enabled=True, amp="20")["ok"])
+        for u in self.s.units:
+            u.pending = {}
+        self.go()
+        self.assertEqual(self.amps(), [16, 16])
+
+    def test_rejected_is_not_repeated_all_the_time(self):
+        self.boxes[0].reject = True
+        self.on()
+        n = lambda: sum(1 for p, _q in self.boxes[0].queries if p == "/api/set")  # noqa: E731
+        self.go(120)
+        self.assertLessEqual(n(), 3)
+
+    def test_total_costs(self):
+        rows = [{"start": self.now - 60, "end": self.now, "kwh": 10.0, "eur": 2.5, "secs": 60, "late": False}]
+        for u, k in zip(self.s.units, (1, 2)):
+            u.history.rows = rows * k
+        a = self.ask("history", box=2)["all"]
+        self.assertEqual((a["months"][0]["eur"], a["months"][0]["kwh"], a["months"][0]["n"]), (7.5, 30, 3))
+        self.assertEqual([(c["id"], c["eur"]) for c in a["chargers"]], [(1, 2.5), (2, 5.0)])
+        self.s.units[1].history.rows = [dict(rows[0], eur=None)]
+        self.assertTrue(self.ask("history")["all"]["months"][0]["part"])
+        self.s.units = self.s.units[:1]
+        self.assertNotIn("all", self.ask("history"))
+
+
 class Settings(Base):
     def test_token_is_never_shown(self):
         self.u.poll()

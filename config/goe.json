@@ -6,6 +6,7 @@
  "trigger_key": "",
  "app": {"enabled": false, "control": true, "key": ""},
  "price": {"mode": "fixed", "ct": 0.0, "topic": ""},
+ "limit": {"enabled": false, "amp": 32},
  "mqtt": {"enabled": true, "prefix": "goe"},
  "udp": {"enabled": false, "ms": "1", "port": 7074}
 }

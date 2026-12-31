@@ -24,10 +24,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import charger  # noqa: E402
 import history  # noqa: E402
+import share  # noqa: E402
 import udp  # noqa: E402
 from charger import Charger, ChargerError  # noqa: E402
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 FOLDER = os.path.basename(HERE) if os.path.basename(os.path.dirname(HERE)) == "plugins" else "goe"
 LBHOME = os.environ.get("LBHOMEDIR") or os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 CFG_FILE = os.path.join(LBHOME, "config", "plugins", FOLDER, "goe.json")
@@ -45,6 +46,7 @@ DEFAULTS = {
     "control": True, "trigger_key": "",
     "app": {"enabled": False, "control": True, "key": ""},    # page for the phone
     "price": {"mode": "fixed", "ct": 0.0, "topic": ""},      # ct/kWh; mode mqtt: from another plugin, ct is the reserve
+    "limit": {"enabled": False, "amp": 32},                  # A per phase for all chargers together
     "mqtt": {"enabled": True, "prefix": "goe"},
     "udp": {"enabled": False, "ms": "1", "port": 7074},
 }
@@ -54,7 +56,8 @@ GAP_S = 5                       # least time between two changes of the same set
 KEEP_S = 90                     # a command that cannot be delivered is dropped after this time
 TRUST_S = 45                    # so long the value sent counts, the status of the cloud may still be the old one
 BACKOFF_MAX_S = 120
-MIN_A = 6
+MIN_A = share.MIN_A
+SHARE = "Stromgrenze"           # source of the commands that keep the common limit
 MAX_CHARGERS = 8
 STUCK_S = 240                   # a thread without a sign of life for so long: the watchdog starts the service again
 NO_CHARGER = "Der Zugang zur Wallbox ist noch nicht eingetragen"
@@ -290,6 +293,9 @@ class Unit:
         # the first one has the addresses in Loxone from the time when there was only one
         self.topic, self.udp_name = ("", "goe") if self.id == 1 else ("%d/" % self.id, "goe%d" % self.id)
         self.history = history.History(data)
+        w = data.get("wish") if isinstance(data, dict) else None
+        self.wish = w if type(w) is int and MIN_A <= w <= 32 else None        # current the user wants; kept only while there is a common limit
+        self.hold = 0                                        # no new try for the limit before this time
         self.sent, self.full_ts = {}, 0
         self.wake, self.alive, self.thread, self.beat = threading.Event(), True, None, time.time()
         self.reset()
@@ -371,6 +377,7 @@ class Unit:
                 self.history.update(raw, now, self.service.price())
                 busy = raw.get("car") in (2, 3, 4)
                 self.next_poll = now + (3 if now < self.quick_until else self.cfg["interval"] if busy else max(self.cfg["interval"], self.cfg["interval_idle"]))
+        self.service.balance()
         self.service.save_history()
         self.publish()
 
@@ -421,6 +428,13 @@ class Unit:
                 raise Bad(NO_CHARGER)
             key, v, text = parse_command(do, value, self.raw)
             now = time.time()
+            if key == "amp" and self.service.limited():
+                self.wish = v                                # the limit decides how much of it is possible
+                if source not in ("MQTT", "Loxone"):         # those may come every few seconds: not onto the SD card each time
+                    self.history.dirty = True
+                self.last_cmd = {"ts": now, "text": text, "source": source, "state": "shared", "error": ""}
+                self.service.balance()
+                return text
             if key not in self.pending and self.current(key, now) == (v,):
                 return text + ": ist schon so eingestellt"
             self.pending[key] = {"value": v, "text": text, "source": source, "ts": now, "next": max(now, self.last_set.get(key, (0,))[0] + GAP_S)}
@@ -434,6 +448,14 @@ class Unit:
         if now - ts < TRUST_S:
             return (v,)
         return (self.raw[key],) if key in self.raw and self.data_ts > ts and now - self.data_ts < 2 * self.cfg["interval_idle"] else ()
+
+    def amp_now(self):
+        """current set in the charger, as far as known"""
+        ts, v = self.last_set.get("amp", (0, None))
+        if v and (time.time() - ts < TRUST_S or self.data_ts <= ts):
+            return v
+        v = charger.number(self.raw.get("amp"))
+        return int(v) if v else None
 
     def send_pending(self):
         """stop before everything else. -> seconds until the next one is due"""
@@ -470,6 +492,8 @@ class Unit:
                 elif newest:
                     del self.pending[key]
                     failed = True
+                    if p["source"] == SHARE:
+                        self.hold = now + 60
                     self.log("ERROR", "%s (%s) nicht ausgeführt: %s" % (p["text"], p["source"], err))
                     self.note(p, "failed", str(err))
             if failed or err is None:
@@ -484,7 +508,7 @@ class Unit:
         if yes:
             if self.history.open:
                 self.history.close(self.history.open["seen"])
-            self.history.free_wh = None
+            self.history.free_wh, self.wish = None, None
             self.service.save_history()
 
     def step(self):
@@ -538,7 +562,7 @@ class Service:
             if not (force or any(h.dirty for h in all_) or now - self.written >= WRITE_S and any(h.open for h in all_)):
                 return
             try:
-                write_json(HISTORY, {"chargers": {str(u.id): u.history.data() for u in self.units}})
+                write_json(HISTORY, {"chargers": {str(u.id): dict(u.history.data(), **({"wish": u.wish} if u.wish else {})) for u in self.units}})
                 for h in all_:
                     h.dirty = False
             except OSError as e:
@@ -559,6 +583,71 @@ class Service:
         if p["mode"] == "mqtt" and m and time.time() - m[0] < PRICE_MAX_S:
             return m[1]
         return p["ct"] or None
+
+    # -------------------------------------------------------------- common current limit
+
+    def limited(self):
+        return self.cfg["limit"]["enabled"] and self.cfg["control"]
+
+    def balance(self):
+        """splits the limit and queues what has to change. A charger is raised only after the others have been lowered"""
+        with self.lock:
+            # right after the start wait until each has answered or failed, otherwise the currents go down and up again
+            if not self.limited() or not all(u.ok_ts or u.fails for u in self.units):
+                return
+            now, total, groups, amps = time.time(), self.cfg["limit"]["amp"], {"charging": {}, "idle": {}, "fixed": {}}, {}
+            for u in self.units:
+                amps[u.id] = a = u.amp_now()
+                if u.wish is None:
+                    u.wish = a
+                if u.online() and a:
+                    groups["charging" if u.raw.get("car") == 2 else "idle"][u.id] = max(MIN_A, min(u.wish, charger.max_amp(u.raw)))
+                else:
+                    groups["fixed"][u.id] = a or u.wish or 16
+            want = share.share(total, **groups)
+            using = [u.id for u in self.units if u.id not in groups["idle"]]
+            for u in self.units:
+                if u.id not in want or now < u.hold:
+                    continue
+                v, p = want[u.id], u.pending.get("amp")
+                others = sum(max(amps[k], want.get(k, 0)) for k in using if k != u.id and k not in groups["fixed"]) + sum(groups["fixed"].values())
+                # with an unreachable charger there may be more than the limit already: then the least current must do
+                if v == amps[u.id] or v > amps[u.id] and v > MIN_A and others + v > total:
+                    if p and p["source"] == SHARE:
+                        del u.pending["amp"]
+                elif not p or p["value"] != v:
+                    u.pending["amp"] = {"value": v, "text": "Ladestrom %d A" % v, "source": SHARE, "ts": now, "next": max(now, u.last_set.get("amp", (0,))[0] + GAP_S)}
+                    u.wake.set()
+
+    def share_info(self, u):
+        """for the pages, None without a limit"""
+        if not self.limited() or not u:
+            return None
+        used = sum(b.amp_now() or 0 for b in self.units if b.raw.get("car") == 2 or not b.online())
+        return {"total": self.cfg["limit"]["amp"], "wish": u.wish, "used": used, "missing": [b.title() for b in self.units if not b.online()]}
+
+    def op_save_limit(self, q):
+        on, low = q.get("enabled") is True, MIN_A * max(1, len(self.units))
+        amp = parse_number(q.get("amp"), "Stromgrenze")
+        if amp != int(amp) or not low <= amp <= 250:
+            raise Bad("Stromgrenze: ganze Ampere von %d bis 250. Jeder Lader braucht mindestens %d A" % (low, MIN_A))
+        if on and not self.cfg["control"]:
+            raise Bad("Schalte dafür zuerst „Wallbox steuern“ ein")
+        with self.lock:
+            was = self.cfg["limit"]["enabled"]
+            self.cfg["limit"] = {"enabled": on, "amp": int(amp)}
+            self.save()
+            if on:
+                self.balance()
+            for u in self.units if was and not on else ():
+                u.pending.pop("amp", None)
+                if u.wish and u.wish != u.amp_now() and self.cfg["control"] and u.box:      # everybody gets the own current back
+                    now = time.time()
+                    u.pending["amp"] = {"value": u.wish, "text": "Ladestrom %d A" % u.wish, "source": SHARE, "ts": now, "next": now}
+                    u.wake.set()
+                u.wish = None
+            self.save_history(True)
+        return {}
 
     # -------------------------------------------------------------- web pages
 
@@ -587,7 +676,7 @@ class Service:
                 "text": {"car": charger.CAR.get(v.get("car"), "Unbekannt"), "error": charger.ERR.get(v.get("error"), ""), "reason": charger.REASON.get(v.get("reason"), "")},
                 "box": {"name": str(raw.get("fna") or "")[:60], "type": str(raw.get("typ") or "")[:60], "firmware": str(raw.get("fwv") or "")[:30], "ocpp": raw.get("ocppe") is True},
                 "mqtt": {"connected": bool(self.mqtt and self.mqtt.connected), "error": self.mqtt.error if self.mqtt else ""}, "udp_error": self.udp_error, "labels": LABELS,
-                "price": self.price(), "price_hint": price_hint()}
+                "share": self.share_info(u), "price": self.price(), "price_hint": price_hint()}
 
     def op_command(self, q):
         return {"text": self.chosen(q).command(str(q.get("do") or ""), q.get("value", ""), "Webseite")}
@@ -603,6 +692,9 @@ class Service:
         u = self.unit(q["id"]) if q.get("id") else None
         if not u and len(self.units) >= MAX_CHARGERS:
             raise Bad("Mehr als %d Lader gehen nicht" % MAX_CHARGERS)
+        need = MIN_A * (len(self.units) + 1)
+        if not u and self.cfg["limit"]["enabled"] and self.cfg["limit"]["amp"] < need:
+            raise Bad("Für einen weiteren Lader muss die gemeinsame Stromgrenze mindestens %d A sein" % need)
         new = dict(u.entry if u else {"id": 0, "serial": "", "token": "", "address": ""}, mode="local" if q.get("mode") == "local" else "cloud")
         new["name"] = re.sub(r"[\x00-\x1f\x7f]", " ", str(q.get("name") or "")).strip()[:40]
         if new["mode"] == "local":
@@ -657,6 +749,7 @@ class Service:
             self.save()
             u.remove()
             self.save_history(True)
+            self.balance()
         log("INFO", "Lader %d gelöscht" % u.id)
         self.start_mqtt()
         return {}
@@ -708,7 +801,11 @@ class Service:
         with self.lock:
             h = self.chosen(q).history if self.units else history.History()
             now = h.current()
-            return {"rows": ([now] if now else []) + h.rows[:-101:-1], "months": h.months(time.time())[1], "price": self.price()}
+            out = {"rows": ([now] if now else []) + h.rows[:-101:-1], "months": h.months(time.time())[1], "price": self.price()}
+            if len(self.units) > 1:
+                every = [(u, *u.history.months(time.time())) for u in self.units]
+                out["all"] = {"months": history.total([m for _u, _this, m in every]), "chargers": [dict(this, id=u.id, title=u.title()) for u, this, _m in every]}
+            return out
 
     def op_save_price(self, q):
         mode, topic = "mqtt" if q.get("mode") == "mqtt" else "fixed", str(q.get("topic") or "").strip().strip("/")
@@ -746,7 +843,7 @@ class Service:
             return {"ok": False, "gone": True, "error": "Dieser Link gilt nicht mehr"}
         if q.get("what") == "get":
             d = self.op_get(q)
-            return dict({k: d[k] for k in ("now", "ready", "values", "error", "data_ts", "last_cmd", "max_amp", "text", "box", "price", "box_id", "title")}, chargers=[{"id": b["id"], "title": b["title"]} for b in d["chargers"]], config={"control": self.cfg["control"] and a["control"]})
+            return dict({k: d[k] for k in ("now", "ready", "values", "error", "data_ts", "last_cmd", "max_amp", "text", "box", "price", "share", "box_id", "title")}, chargers=[{"id": b["id"], "title": b["title"]} for b in d["chargers"]], config={"control": self.cfg["control"] and a["control"]})
         if q.get("what") == "history":
             return self.op_history(q)
         if q.get("what") == "command":
