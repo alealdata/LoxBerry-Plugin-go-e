@@ -5,6 +5,15 @@
 <p>Hat der Anbieter die Wallbox in seinem Konto, etwa die Energie AG, kann nur er die Cloud-API einschalten und das Token weitergeben. Diesen Text kannst du ihm schicken:</p>
 <div class="ge-note"><p>Guten Tag,</p><p>ich möchte meine go-e Wallbox (Seriennummer: ______) in meine Hausautomation einbinden. Bitte schalten Sie dafür in der go-e App unter „Internet“, „Erweiterte Einstellungen“ die Cloud-API ein und senden Sie mir das dort angezeigte API-Token. Alternativ hilft mir die Freigabe der lokalen HTTP-API v2.</p><p>Ihre Steuerung über OCPP bleibt dabei bestehen. Bitte teilen Sie mir auch mit, ob ich Ladestrom sowie Start und Stopp selbst vorgeben darf.</p><p>Freundliche Grüße</p></div>
 <p>Darfst du nur mitlesen, schalte in den Einstellungen „Wallbox steuern“ aus.</p></section>
+<section class="ds-card"><h2 class="ds-title">Handy-Seite</h2>
+<ol><li>In den „Einstellungen“ die Handy-Seite einschalten und speichern.</li><li>Den QR-Code mit der Kamera des Handys scannen. Das Handy muss im WLAN zu Hause sein.</li><li>Für ein Symbol wie bei einer App: am iPhone in Safari „Teilen“, „Zum Home-Bildschirm“, bei Android im Browsermenü „Zum Startbildschirm hinzufügen“.</li></ol>
+<p>Unterwegs geht die Seite nur über ein VPN nach Hause. Richte dafür keine Portweiterleitung im Router ein, sonst ist der LoxBerry aus dem Internet erreichbar.</p>
+<p>Ist ein Handy verloren gegangen, erzeuge einen neuen Link. Der alte gilt dann nicht mehr.</p></section>
+<section class="ds-card"><h2 class="ds-title">Verlauf und Kosten</h2>
+<ul><li>Eine Ladung reicht vom Anstecken bis zum Abstecken. Unter 0,1 kWh wird nichts gespeichert.</li>
+<li>Den Strompreis trägst du in den „Einstellungen“ fest ein, oder er kommt über MQTT aus einem anderen Plugin, etwa dem Strommanager. Dann zählt für jede geladene Menge der Preis zu diesem Zeitpunkt.</li>
+<li>Ein „–“ bei den Kosten heißt: Beim Laden war kein Preis bekannt. Ein neuer Preis ändert alte Ladungen nicht.</li>
+<li>Eigener PV-Strom zählt mit demselben Preis. Die Kosten sind also ein Richtwert und keine Abrechnung.</li></ul></section>
 <section class="ds-card"><h2 class="ds-title">Werte in Loxone</h2>
 <div class="ge-scroll"><table><tr><th>Wert</th><th>Bedeutung</th></tr>
 <tr><td><code>car</code></td><td>1 kein Auto, 2 lädt, 3 wartet auf das Auto, 4 angesteckt und lädt nicht, 5 Fehler, 0 unbekannt</td></tr>
@@ -13,6 +22,7 @@
 <tr><td><code>phase_mode</code></td><td>0 automatisch, 1 1-phasig, 2 3-phasig</td></tr>
 <tr><td><code>amp</code>, <code>amp_allowed</code></td><td>Eingestellter Strom und der Strom, den das Auto gerade nehmen darf. Begrenzt der Anbieter, ist der zweite kleiner.</td></tr>
 <tr><td><code>reason</code></td><td>Warum geladen wird oder nicht. 28 heißt: Der Betreiber gibt nicht frei. Der Klartext steht in der Übersicht.</td></tr>
+<tr><td><code>session_eur</code>, <code>month_eur</code></td><td>Kosten seit dem Anstecken und in diesem Monat, 0 ohne Strompreis</td></tr>
 <tr><td><code>online</code>, <code>age</code></td><td>0, wenn mindestens 3 Minuten keine Daten kamen. Die übrigen Werte bleiben dann auf dem letzten Stand, <code>age</code> zeigt ihr Alter in Sekunden.</td></tr>
 <tr><td><code>cmd_failed</code></td><td>1, wenn der letzte Befehl nicht ausgeführt wurde</td></tr></table></div>
 <p>Verwende in Loxone <code>online</code> als Bedingung, bevor du mit der Leistung rechnest.</p></section>

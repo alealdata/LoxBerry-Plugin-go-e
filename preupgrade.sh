@@ -18,6 +18,15 @@ if filled "$CFG"; then
         exit 2
     fi
     echo "<OK> Einstellungen gesichert"
+    HIST="$LBHOME/data/plugins/$PFOLDER/history.json"
+    if [ -s "$HIST" ]; then
+        if ! { cp -p "$HIST" "$KEEP/history.json" && cmp -s "$HIST" "$KEEP/history.json"; }; then
+            rm -rf "${KEEP:?}"
+            echo "<FAIL> Ladeverlauf konnte nicht gesichert werden (Speicher voll?). Das Update wird nicht ausgefuehrt"
+            exit 2
+        fi
+        echo "<OK> Ladeverlauf gesichert"
+    fi
 elif filled "$KEEP/goe.json"; then
     echo "<OK> Einstellungen aus einem abgebrochenen Update gefunden"
 fi

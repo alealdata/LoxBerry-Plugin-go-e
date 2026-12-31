@@ -4,6 +4,8 @@ Bindet eine go-e Wallbox (Gemini, Gemini flex, HOMEfix ab Firmware 052) in Loxon
 
 - **Werte:** Ladeleistung, Ströme und Spannungen je Phase, Fahrzeugstatus, geladene Energie, Zählerstand, eingestellter und erlaubter Strom, Temperatur, Fehler, Grund für Laden oder Nichtladen
 - **Befehle:** starten, stoppen, Automatik, Ladestrom, 1-/3-phasig, Energielimit, Lademodus (Eco, Basic, Daily Trip)
+- **Ladeverlauf:** Energie, Dauer und Kosten je Ladung und Monat, mit festem Strompreis oder dem aktuellen Preis über MQTT (etwa aus dem Plugin Strommanager)
+- **Handy-Seite:** eigene Seite im App-Stil über einen geheimen Link oder QR-Code, ohne LoxBerry-Anmeldung, auf Wunsch nur zum Ansehen
 - **Übertragung:** MQTT und UDP, mit Vorlagen für Loxone Config
 
 ## Voraussetzungen

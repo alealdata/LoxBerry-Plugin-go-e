@@ -14,7 +14,7 @@ function fail($text) { out(array('ok' => false, 'error' => $text)); }
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['action']) && $_GET['action'] === 'template') {
     $names = array('udp' => 'VIU_go-e.xml', 'mqtt' => 'VIU_go-e_MQTT.xml', 'out' => 'VO_go-e.xml');
     $kind = isset($_GET['kind']) && is_string($_GET['kind']) && isset($names[$_GET['kind']]) ? $_GET['kind'] : 'udp';
-    $a = ge_ask(array('action' => 'template', 'kind' => $kind, 'base' => 'http://' . LBSystem::get_localip()), 20);
+    $a = ge_ask(array('action' => 'template', 'kind' => $kind, 'base' => ge_base()), 20);
     if (empty($a['ok'])) fail($a['error']);
     header('Content-Type: application/xml; charset=utf-8');
     header('Content-Disposition: attachment; filename="' . $names[$kind] . '"');
@@ -32,7 +32,7 @@ switch ($q['action']) {
 case 'get':
     $a = ge_ask($q, 20);
     $a['stopped'] = file_exists(LBPLOGDIR . '/stopped_by_user');
-    $a['base'] = 'http://' . LBSystem::get_localip();
+    $a['base'] = ge_base();
     out($a);
 
 case 'service':
@@ -46,6 +46,11 @@ case 'log':
     $lines = explode("\n", rtrim((string)@file_get_contents(LBPLOGDIR . '/goe.log')));
     out(array('ok' => true, 'log' => implode("\n", array_slice($lines, -300))));
 
+case 'app_qr':
+    $q['base'] = ge_base();
+    out(ge_ask($q, 20));
+
+case 'app':
 case 'trigger':
     fail('Unbekannte Aktion');
 

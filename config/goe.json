@@ -7,6 +7,8 @@
  "interval_idle": 60,
  "control": true,
  "trigger_key": "",
+ "app": {"enabled": false, "control": true, "key": ""},
+ "price": {"mode": "fixed", "ct": 0.0, "topic": ""},
  "mqtt": {"enabled": true, "prefix": "goe"},
  "udp": {"enabled": false, "ms": "1", "port": 7074}
 }

@@ -94,4 +94,18 @@
 #ge-toast{position:fixed;bottom:96px;left:50%;transform:translateX(-50%);background:var(--dark);color:#fff;padding:12px 20px;border-radius:22px;opacity:0;pointer-events:none;z-index:9999;max-width:90%;font:400 16px/1.4 var(--font);text-shadow:none}
 #ge-toast.show{opacity:1}
 #ge-toast.bad{background:var(--red)}
-@media(max-width:480px){#ge-app{padding:14px 14px 0;border-radius:20px}.ge-top{margin:-14px -14px 0;border-radius:20px 20px 0 0;padding:16px 18px}.ge-tabs{margin:16px -14px 0}.ge-hero{padding:0 4px}.ge-hero .ge-vals{gap:14px 26px}.ge-val b{font-size:24px}#ge-app .ge-tab{font-size:12px}.ge-modes button span{font-size:12.500px}}
+.ge-charge{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--line)}
+.ge-charge:last-child{border-bottom:0}
+.ge-charge>div:last-child{text-align:right;white-space:nowrap}
+.ge-charge span{display:block;font-size:14px;color:var(--muted)}
+#ge-app summary{cursor:pointer;padding:8px 0;color:var(--blue)}
+.ge-share{display:flex;flex-wrap:wrap;gap:16px;align-items:center}
+.ge-share>div{flex:1 1 240px;min-width:0;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:10px}
+.ge-share img{width:180px;height:180px;border-radius:12px;background:#fff}
+@media(max-width:480px){#ge-app{padding:14px 14px 0;border-radius:20px}.ge-top{margin:-14px -14px 0;border-radius:20px 20px 0 0;padding:16px 18px}.ge-tabs{margin:16px -14px 0}.ge-hero{padding:0 4px}.ge-hero .ge-vals{gap:14px 26px}.ge-val b{font-size:24px}#ge-app .ge-tab{font-size:11px;letter-spacing:-.2px}#ge-app .ge-months{font-size:14px}#ge-app .ge-months :is(td,th){padding:9px 4px;white-space:nowrap}.ge-modes button span{font-size:12.500px}}
+/* page for the phone: the whole screen */
+.ge-phone{margin:0;background:#f2f2f7;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+.ge-phone #ge-app{display:flex;flex-direction:column;max-width:560px;min-height:100vh;min-height:100dvh;border-radius:0}
+.ge-phone #ge-root{flex:1}
+.ge-phone .ge-top{border-radius:0;padding-top:calc(18px + env(safe-area-inset-top))}
+.ge-phone .ge-tabs{border-radius:0;padding-bottom:env(safe-area-inset-bottom)}

@@ -4,6 +4,7 @@ import socket
 import time
 import unittest
 import xml.dom.minidom
+from unittest import mock
 
 import fake
 from fake import TOKEN, charger, goe
@@ -57,7 +58,7 @@ class Reading(Base):
         for _ in range(8):
             self.s.poll()
         self.assertGreater(self.s.next_poll - time.time(), 100)
-        self.assertEqual(self.s.values(), {"online": 0, "cmd_failed": 0})
+        self.assertEqual(self.s.values(), {"online": 0, "cmd_failed": 0, "session_eur": 0, "month_kwh": 0, "month_eur": 0})
         self.box.code = 0
         self.s.poll()
         self.assertEqual((self.s.error, self.s.values()["online"]), ("", 1))
@@ -203,6 +204,161 @@ class Commands(Base):
         msg("goe/cmd/start", b"1", True)
         msg("goe/cmd/stop", b"1")
         self.assertEqual(got, [("amp", "10", "MQTT"), ("stop", "1", "MQTT")])
+
+
+class Phone(Base):
+    def app(self, what="get", key=None, **q):
+        return self.ask("app", key=self.s.cfg["app"]["key"] if key is None else key, what=what, **q)
+
+    def test_closed_until_switched_on(self):
+        for key in ("", None, "x", self.s.cfg["trigger_key"]):
+            self.assertEqual(self.app(key=key).get("gone"), True)
+
+    def test_page(self):
+        self.s.poll()
+        self.ask("save_app", enabled=True, control=True)
+        self.assertEqual(goe.load_config()["app"], self.s.cfg["app"])
+        self.assertTrue(self.app(key="falsch")["gone"])
+        self.assertTrue(self.app(key="")["gone"])
+        d = self.app()
+        self.assertEqual((d["ok"], d["values"]["car"], d["config"]), (True, 2, {"control": True}))
+        text = json.dumps(d)
+        for secret in (TOKEN, self.s.cfg["trigger_key"], self.s.cfg["app"]["key"], "012345"):
+            self.assertNotIn(secret, text)
+        self.assertTrue(self.app("command", do="stop")["ok"])
+        self.s.send_pending()
+        self.assertEqual((self.box.sets, self.s.last_cmd["source"]), ([("frc", 1)], "Handy"))
+        for what in ("save_settings", "remove_access", "new_key", "template", ""):
+            self.assertFalse(self.app(what)["ok"])
+
+    def test_view_only_and_new_link(self):
+        self.s.poll()
+        self.ask("save_app", enabled=True, control=False)
+        self.assertFalse(self.app("command", do="stop")["ok"])
+        self.assertEqual((self.app()["config"]["control"], self.s.pending), (False, {}))
+        old = self.s.cfg["app"]["key"]
+        self.ask("new_app_key")
+        self.assertTrue(self.app(key=old)["gone"])
+        self.assertTrue(self.app()["ok"])
+        self.ask("save_app", enabled=False, control=True)
+        self.assertTrue(self.app()["gone"])
+
+    def test_control_switched_off_for_everybody(self):
+        self.s.poll()
+        self.ask("save_app", enabled=True, control=True)
+        self.s.cfg["control"] = False
+        self.assertFalse(self.app()["config"]["control"])
+        self.assertFalse(self.app("command", do="stop")["ok"])
+
+    def test_qr_without_program(self):
+        self.assertIn("svg", self.ask("app_qr", base="http://192.0.2.1"))
+
+
+class Charges(Base):
+    """goe.time is moved by hand: every poll is one step later"""
+    def setUp(self):
+        super().setUp()
+        self.now = time.mktime((2026, 12, 10, 20, 0, 0, 0, 0, -1))
+        clock = lambda: self.now  # noqa: E731
+        p = mock.patch.object(goe.time, "time", clock)
+        p.start()
+        self.addCleanup(p.stop)
+        self.s.cfg["price"]["ct"] = 20.0
+
+    def go(self, car, wh, later=60, **k):
+        self.now += later
+        self.box.data.update({"car": car, "wh": wh, "frc": 0, "modelStatus": 15, "alw": True}, **k)
+        self.s.poll()
+        return self.s.values()
+
+    def test_one_charge(self):
+        self.go(1, 5000)                                      # the counter still shows the charge before
+        self.go(3, 5000)
+        self.go(2, 0)
+        v = self.go(2, 6000, 600)
+        self.assertEqual((v["session_eur"], v["month_kwh"], v["month_eur"]), (1.2, 6, 1.2))
+        self.s.cfg["price"]["ct"] = 40.0                      # only for the energy from now on
+        self.go(2, 10000, 600)
+        self.go(4, 10000)
+        self.go(4, 10000, 730)
+        self.go(1, 10000)
+        r = self.ask("history")["rows"]
+        self.assertEqual([(x["kwh"], x["eur"], x["secs"], x["late"]) for x in r], [(10, 2.8, 1260, False)])
+        self.assertEqual(goe.Service().history.rows, r)
+
+    def test_restart_and_late_start(self):
+        self.go(2, 3000)
+        self.go(2, 4000)
+        self.s.save_history(True)
+        self.s = goe.Service()
+        self.assertEqual(self.s.history.open["wh"], 4000)
+        self.s.cfg["price"]["ct"] = 40.0                      # the energy before the restart keeps its price
+        self.go(2, 5000)
+        self.go(1, 5500)
+        r = self.s.history.rows
+        self.assertEqual([(x["kwh"], x["eur"], x["late"]) for x in r], [(5.5, 1.4, True)])
+
+    def test_next_car_seen_late_and_tiny_charge(self):
+        self.go(1, 0)
+        self.go(2, 5000)
+        self.go(2, 700)
+        self.go(1, 700)
+        self.assertEqual([x["kwh"] for x in self.s.history.rows], [5, 0.7])
+        self.go(3, 0)
+        self.go(1, 50)
+        self.assertEqual(len(self.s.history.rows), 2)
+
+    def test_without_price_and_months(self):
+        self.s.cfg["price"]["ct"] = 0.0
+        self.go(1, 0)
+        self.go(2, 5000)
+        self.go(1, 5000)
+        self.assertIsNone(self.s.history.rows[0]["eur"])
+        self.s.cfg["price"]["ct"] = 20.0
+        self.go(2, 1000, 30 * 86400)
+        self.go(1, 1000)
+        self.assertEqual([(m["month"], m["n"], m["kwh"], m["eur"]) for m in self.ask("history")["months"]], [("2027-01", 1, 1, 0.2), ("2026-12", 1, 5, None)])
+
+    def test_running_charge_spares_the_card(self):
+        self.go(1, 0)
+        self.go(2, 1000)
+        with mock.patch.object(goe, "write_json") as w:
+            for i in range(9):
+                self.go(2, 2000 + i)
+            self.assertEqual(w.call_count, 0)
+            self.go(2, 3000, 120)
+            self.assertEqual(w.call_count, 1)
+
+    def test_other_charger_and_broken_file(self):
+        self.go(1, 0)
+        self.go(2, 5000)
+        self.ask("remove_access")
+        self.assertEqual((len(self.s.history.rows), self.s.history.open), (1, None))
+        for d in (None, [], {"rows": [1, {}], "open": {"start": 1}}, {"rows": None}):
+            h = goe.history.History(d)
+            self.assertEqual((h.rows, h.open), ([], None))
+
+    def test_price_from_mqtt(self):
+        self.s.cfg["price"] = {"mode": "mqtt", "ct": 30.0, "topic": "x/ct"}
+        self.assertEqual(self.s.price(), 30)
+        for text in ("20.9", "nichts", "99999"):
+            self.s.on_price(text)
+        self.assertEqual(self.s.price(), 20.9)
+        self.now += 27 * 3600
+        self.assertEqual(self.s.price(), 30)
+
+    def test_save(self):
+        self.assertFalse(self.ask("save_price", mode="mqtt", ct="", topic="a/b")["ok"])       # MQTT is off
+        self.assertTrue(self.ask("save_price", mode="fixed", ct="27,5", topic="")["ok"])
+        self.assertEqual(goe.load_config()["price"], {"mode": "fixed", "ct": 27.5, "topic": ""})
+        self.s.cfg["mqtt"]["enabled"] = True
+        for topic in ("", "a/#", "+/b", "$SYS/x"):
+            self.assertFalse(self.ask("save_price", mode="mqtt", ct="1", topic=topic)["ok"])
+        self.assertFalse(self.ask("save_price", mode="fixed", ct="-1")["ok"])
+        self.ask("save_app", enabled=True, control=False)
+        for what in ("get", "history"):
+            d = self.ask("app", key=self.s.cfg["app"]["key"], what=what)
+            self.assertTrue(d["ok"])
 
 
 class Settings(Base):

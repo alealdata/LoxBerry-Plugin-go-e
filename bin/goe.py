@@ -5,6 +5,7 @@ to Loxone by MQTT and UDP and takes commands from Loxone.
 goe.py daemon     the service, started by goe.sh
 The web pages talk to it over a unix socket: one line JSON in, one JSON object out.
 """
+import base64
 import hmac
 import json
 import math
@@ -13,6 +14,7 @@ import re
 import secrets
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -21,13 +23,15 @@ from xml.sax.saxutils import quoteattr
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import charger  # noqa: E402
+import history  # noqa: E402
 import udp  # noqa: E402
 from charger import Charger, ChargerError  # noqa: E402
 
-VERSION = "0.2.0"
+VERSION = "0.4.1"
 FOLDER = os.path.basename(HERE) if os.path.basename(os.path.dirname(HERE)) == "plugins" else "goe"
 LBHOME = os.environ.get("LBHOMEDIR") or os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 CFG_FILE = os.path.join(LBHOME, "config", "plugins", FOLDER, "goe.json")
+HISTORY = os.path.join(LBHOME, "data", "plugins", FOLDER, "history.json")
 LOGDIR = os.path.join(LBHOME, "log", "plugins", FOLDER)
 LOG_FILE = os.path.join(LOGDIR, "goe.log")
 GENERAL_JSON = os.path.join(LBHOME, "config", "system", "general.json")
@@ -39,6 +43,8 @@ DEFAULTS = {
     "mode": "cloud", "serial": "", "token": "", "address": "",
     "interval": 15, "interval_idle": 60,
     "control": True, "trigger_key": "",
+    "app": {"enabled": False, "control": True, "key": ""},    # page for the phone
+    "price": {"mode": "fixed", "ct": 0.0, "topic": ""},      # ct/kWh; mode mqtt: from another plugin, ct is the reserve
     "mqtt": {"enabled": True, "prefix": "goe"},
     "udp": {"enabled": False, "ms": "1", "port": 7074},
 }
@@ -49,6 +55,8 @@ KEEP_S = 90                     # a command that cannot be delivered is dropped 
 TRUST_S = 45                    # so long the value sent counts, the status of the cloud may still be the old one
 BACKOFF_MAX_S = 120
 MIN_A = 6
+PRICE_MAX_S = 26 * 3600        # an older price of the other plugin does not count
+WRITE_S = 600                   # a running charge is written this often, to spare the SD card
 LOGIC = {3: "Basic", 4: "Eco", 5: "Daily Trip"}                # names of the go-e app
 
 LABELS = {
@@ -57,6 +65,7 @@ LABELS = {
     "current_l1": "Strom L1 A", "current_l2": "Strom L2 A", "current_l3": "Strom L3 A",
     "voltage_l1": "Spannung L1 V", "voltage_l2": "Spannung L2 V", "voltage_l3": "Spannung L3 V", "phases": "Aktive Phasen",
     "session_kwh": "Geladen seit Anstecken kWh", "total_kwh": "Zählerstand kWh",
+    "session_eur": "Kosten seit Anstecken €", "month_kwh": "Geladen diesen Monat kWh", "month_eur": "Kosten diesen Monat €",
     "amp": "Eingestellter Strom A", "amp_allowed": "Erlaubter Strom A", "amp_max": "Höchster Strom A",
     "mode": "Ladevorgabe", "logic": "Lademodus", "phase_mode": "Phasenmodus", "limit_kwh": "Energielimit kWh",
     "temperature": "Temperatur °C", "error": "Fehlercode", "reason": "Grund", "age": "Alter der Daten s", "cmd_failed": "Befehl fehlgeschlagen",
@@ -123,7 +132,8 @@ def mqtt_details():
 
 class Mqtt:
     """<prefix>/<value> retained, commands <prefix>/cmd/<command>. Works with paho-mqtt 1.x (Debian 12) and 2.x (Debian 13)"""
-    def __init__(self, prefix, on_command, on_ready):
+    def __init__(self, prefix, on_command, on_ready, price_topic="", on_price=None):
+        self.price_topic, self.on_price = price_topic, on_price
         self.prefix, self.on_command, self.on_ready = prefix, on_command, on_ready
         self.client, self.connected, self.error = None, False, ""
 
@@ -157,6 +167,8 @@ class Mqtt:
             return
         self.connected, self.error = True, ""
         c.subscribe(self.prefix + "/cmd/+", 1)
+        if self.price_topic:
+            c.subscribe(self.price_topic, 0)
         log("INFO", "MQTT verbunden")
         self.on_ready()
 
@@ -166,6 +178,8 @@ class Mqtt:
         self.connected = False
 
     def _on_message(self, c, userdata, msg):
+        if self.price_topic and msg.topic == self.price_topic:
+            return self.on_price(msg.payload[:40].decode("utf-8", "replace"))
         if msg.retain:
             return                                           # an old command must not run again after a restart
         do, value = msg.topic.rsplit("/", 1)[1], msg.payload[:40].decode("utf-8", "replace").strip()
@@ -189,6 +203,13 @@ class Mqtt:
                 pass
             self.client.disconnect()
             self.client.loop_stop()
+
+
+def price_hint():
+    """topic of the all-in price of the plugin Strommanager, if it is installed and publishes prices"""
+    c = read_json(os.path.join(LBHOME, "config", "plugins", "strommanager", "solarweb.json"), {})
+    c = c if isinstance(c, dict) else {}
+    return "%s/gesamt_ct" % (c.get("topic") or "solarweb") if c.get("price_enabled") and c.get("mqtt_enabled", True) else ""
 
 
 # ------------------------------------------------------------------ commands
@@ -244,6 +265,8 @@ class Service:
         self.running = True
         self.mqtt = None
         self.sent, self.full_ts, self.udp_error = {}, 0, ""
+        self.history, self.written = history.History(read_json(HISTORY)), time.time()
+        self.mqtt_price = None
         self.reset()
 
     def reset(self):
@@ -261,6 +284,36 @@ class Service:
 
     def save(self):
         write_json(CFG_FILE, self.cfg)
+
+    # -------------------------------------------------------------- history and costs
+
+    def on_price(self, text):
+        try:
+            ct = parse_number(text, "Preis")
+        except Bad:
+            return
+        if -100 <= ct <= 500:
+            self.mqtt_price = (time.time(), ct)
+
+    def price(self):
+        """ct/kWh now or None"""
+        p, m = self.cfg["price"], self.mqtt_price
+        if p["mode"] == "mqtt" and m and time.time() - m[0] < PRICE_MAX_S:
+            return m[1]
+        return p["ct"] or None
+
+    def save_history(self, force=False):
+        h = self.history
+        with self.lock:
+            now = time.time()
+            if not h.dirty and not (h.open and (force or now - self.written >= WRITE_S)):
+                return
+            try:
+                write_json(HISTORY, h.data())
+                h.dirty = False
+            except OSError as e:
+                log("ERROR", "Ladeverlauf nicht schreibbar: %s" % e)
+            self.written = now
 
     # -------------------------------------------------------------- reading
 
@@ -288,8 +341,10 @@ class Service:
                 if self.error or not self.ok_ts:
                     log("INFO", "Wallbox antwortet")
                 self.raw, self.data_ts, self.ok_ts, self.error, self.fails = raw, ts, now, "", 0
+                self.history.update(raw, now, self.price())
                 busy = raw.get("car") in (2, 3, 4)
                 self.next_poll = now + (3 if now < self.quick_until else self.cfg["interval"] if busy else max(self.cfg["interval"], self.cfg["interval_idle"]))
+        self.save_history()
         self.publish()
 
     def online(self):
@@ -300,6 +355,8 @@ class Service:
             out = charger.values(self.raw)
             out["online"] = int(self.online())
             out["cmd_failed"] = int(bool(self.last_cmd and self.last_cmd["state"] == "failed"))
+            now, month = self.history.current(), self.history.months(time.time())[0]
+            out.update(session_eur=(now or {}).get("eur") or 0, month_kwh=month["kwh"], month_eur=month["eur"] or 0)
             if self.data_ts:
                 out["age"] = max(0, int(time.time() - self.data_ts))
             return out
@@ -418,7 +475,8 @@ class Service:
                 "values": v, "error": self.error, "data_ts": self.data_ts, "last_cmd": self.last_cmd, "max_amp": charger.max_amp(raw),
                 "text": {"car": charger.CAR.get(v.get("car"), "Unbekannt"), "error": charger.ERR.get(v.get("error"), ""), "reason": charger.REASON.get(v.get("reason"), "")},
                 "box": {"name": str(raw.get("fna") or "")[:60], "type": str(raw.get("typ") or "")[:60], "firmware": str(raw.get("fwv") or "")[:30], "ocpp": raw.get("ocppe") is True},
-                "mqtt": {"connected": bool(self.mqtt and self.mqtt.connected), "error": self.mqtt.error if self.mqtt else ""}, "udp_error": self.udp_error, "labels": LABELS}
+                "mqtt": {"connected": bool(self.mqtt and self.mqtt.connected), "error": self.mqtt.error if self.mqtt else ""}, "udp_error": self.udp_error, "labels": LABELS,
+                "price": self.price(), "price_hint": price_hint()}
 
     def op_command(self, q):
         return {"text": self.command(str(q.get("do") or ""), q.get("value", ""), "Webseite")}
@@ -452,6 +510,7 @@ class Service:
             except ChargerError as e:
                 return {"ok": False, "error": str(e), "anyway": True}
         with self.lock:
+            self.other_charger(any(new[k] != self.cfg[k] for k in ("mode", "serial", "address")))
             for k in ("mode", "serial", "token", "address"):
                 self.cfg[k] = new[k]
             self.save()
@@ -461,8 +520,17 @@ class Service:
         self.wake.set()
         return {}
 
+    def other_charger(self, yes):
+        """the running charge belongs to the old one"""
+        if yes:
+            if self.history.open:
+                self.history.close(self.history.open["seen"])
+            self.history.free_wh = None
+            self.save_history()
+
     def op_remove_access(self, q):
         with self.lock:
+            self.other_charger(True)
             self.cfg.update(serial="", token="", address="")
             self.save()
             self.reset()
@@ -511,11 +579,77 @@ class Service:
         self.publish(True)
         return {}
 
+    def op_history(self, q):
+        with self.lock:
+            now = self.history.current()
+            return {"rows": ([now] if now else []) + self.history.rows[:-101:-1], "months": self.history.months(time.time())[1], "price": self.price()}
+
+    def op_save_price(self, q):
+        mode, topic = "mqtt" if q.get("mode") == "mqtt" else "fixed", str(q.get("topic") or "").strip().strip("/")
+        ct = parse_number(q.get("ct") or 0, "Strompreis")
+        if not 0 <= ct <= 200:
+            raise Bad("Strompreis: 0 bis 200 Cent")
+        if (topic or mode == "mqtt") and not re.fullmatch(r"[^\s+#$][^+#\x00-\x1f]{0,149}", topic):
+            raise Bad("MQTT-Thema des Preises fehlt oder ist ungültig")
+        if mode == "mqtt" and not self.cfg["mqtt"]["enabled"]:
+            raise Bad("Schalte dafür zuerst unter „Loxone“ MQTT ein")
+        with self.lock:
+            self.cfg["price"] = {"mode": mode, "ct": float(ct), "topic": topic}
+            self.mqtt_price = None
+            self.save()
+        self.start_mqtt()
+        for _ in range(20):                                  # so that the page can show the price at once
+            if mode != "mqtt" or self.mqtt_price or not self.running:
+                break
+            time.sleep(0.1)
+        return {}
+
     def op_new_key(self, q):
         with self.lock:
             self.cfg["trigger_key"] = secrets.token_hex(12)
             self.save()
         return {}
+
+    # ------------------------------------------------- page for the phone
+
+    def op_app(self, q):
+        """everything the phone page may do. It has no login, so it gets neither keys nor access data"""
+        with self.lock:
+            a = dict(self.cfg["app"])
+        if not a["enabled"] or not a["key"] or not hmac.compare_digest(str(q.get("key") or "").encode(), a["key"].encode()):
+            return {"ok": False, "gone": True, "error": "Dieser Link gilt nicht mehr"}
+        if q.get("what") == "get":
+            d = self.op_get({})
+            return dict({k: d[k] for k in ("now", "ready", "values", "error", "data_ts", "last_cmd", "max_amp", "text", "box", "price")}, config={"control": self.cfg["control"] and a["control"]})
+        if q.get("what") == "history":
+            return self.op_history({})
+        if q.get("what") == "command":
+            if not a["control"]:
+                raise Bad("Dieser Link darf nur ansehen")
+            return {"text": self.command(str(q.get("do") or ""), q.get("value", ""), "Handy")}
+        raise Bad("Unbekannte Aktion")
+
+    def op_save_app(self, q):
+        with self.lock:
+            a = self.cfg["app"]
+            self.cfg["app"] = {"enabled": q.get("enabled") is True, "control": q.get("control") is True, "key": a["key"] or secrets.token_hex(16)}
+            self.save()
+        return {}
+
+    def op_new_app_key(self, q):
+        with self.lock:
+            self.cfg["app"] = dict(self.cfg["app"], key=secrets.token_hex(16))
+            self.save()
+        return {}
+
+    def op_app_qr(self, q):
+        """QR code of the link as a picture; the link goes in by stdin, so it is not in the list of processes"""
+        url = "%s/plugins/%s/app.php?k=%s" % (q.get("base") or "", FOLDER, self.cfg["app"]["key"])
+        try:
+            r = subprocess.run(["qrencode", "-t", "SVG", "-m", "2", "-o", "-"], input=url.encode(), capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return {"svg": ""}
+        return {"svg": base64.b64encode(r.stdout).decode() if r.returncode == 0 else ""}
 
     def op_template(self, q):
         return {"xml": template(self.cfg, str(q.get("kind") or "udp"), str(q.get("base") or ""))}
@@ -525,7 +659,7 @@ class Service:
     def start_mqtt(self):
         if self.mqtt:
             self.mqtt.stop()
-        self.mqtt = Mqtt(self.cfg["mqtt"]["prefix"], self.command, lambda: self.publish(True)) if self.cfg["mqtt"]["enabled"] else None
+        self.mqtt = Mqtt(self.cfg["mqtt"]["prefix"], self.command, lambda: self.publish(True), self.cfg["price"]["topic"] if self.cfg["price"]["mode"] == "mqtt" else "", self.on_price) if self.cfg["mqtt"]["enabled"] else None
         if self.mqtt:
             self.mqtt.start()
 
@@ -590,6 +724,7 @@ class Service:
             except OSError as e:
                 log("ERROR", "Lebenszeichen nicht schreibbar: %s" % e)
             self.wake.wait(wait)
+        self.save_history(True)
         if self.mqtt:
             self.mqtt.stop()
         log("INFO", "Dienst beendet")

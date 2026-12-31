@@ -12,5 +12,15 @@ if [ -f "$KEEP/goe.json" ]; then
         echo "<WARNING> Einstellungen konnten nicht zurueckgespielt werden - Sicherung liegt in $KEEP"
     fi
 fi
+HIST="$LBHOME/data/plugins/$PFOLDER/history.json"
+if [ -f "$KEEP/history.json" ]; then
+    mkdir -p "$(dirname "$HIST")"
+    if cp -p "$KEEP/history.json" "$HIST" && cmp -s "$KEEP/history.json" "$HIST"; then
+        rm -f "$KEEP/history.json"
+        echo "<OK> Ladeverlauf zurueckgespielt"
+    else
+        echo "<WARNING> Ladeverlauf konnte nicht zurueckgespielt werden - Sicherung liegt in $KEEP"
+    fi
+fi
 rmdir "$KEEP" 2>/dev/null
 exit 0

@@ -32,3 +32,9 @@ function ge_ask($q, $timeout = 120) {
 function ge_service($what) {
     return trim((string)shell_exec('LBHOMEDIR=' . escapeshellarg(LBHOMEDIR) . ' bash ' . escapeshellarg(GE_SH) . ' ' . escapeshellarg($what) . ' 2>&1'));
 }
+
+/* address of this LoxBerry for Loxone and for the phone */
+function ge_base() {
+    $port = function_exists('lbwebserverport') ? (int)lbwebserverport() : 80;
+    return 'http://' . LBSystem::get_localip() . ($port && $port !== 80 ? ':' . $port : '');
+}

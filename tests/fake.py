@@ -74,5 +74,7 @@ class Box:
 
 
 def service(**cfg):
+    if os.path.exists(goe.HISTORY):
+        os.remove(goe.HISTORY)
     goe.write_json(goe.CFG_FILE, dict({"serial": "012345", "token": TOKEN, "mqtt": {"enabled": False, "prefix": "goe"}}, **cfg))
     return goe.Service()

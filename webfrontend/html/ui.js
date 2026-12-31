@@ -1,5 +1,6 @@
-/* go-e Charger - web page */
+/* go-e Charger - web page of the plugin and page for the phone (there APPKEY is set) */
 "use strict";
+const PHONE = typeof APPKEY !== "undefined";
 let D = null, dirty = false;
 const root = document.getElementById("ge-root"), $ = id => document.getElementById(id);
 const esc = s => String(s === undefined || s === null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -12,11 +13,11 @@ function toast(text, bad) {
 }
 async function api(action, data) {
   try {
-    const r = await fetch("ajax.php", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign({ action }, data)) });
+    const r = await fetch(PHONE ? "api.php" : "ajax.php", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign(PHONE ? { key: APPKEY, what: action } : { action }, data)) });
     const j = await r.json();
-    if (!j.ok && action !== "get") toast(j.error || "Das hat nicht geklappt", true);
+    if (!j.ok && action !== "get" && action !== "history") toast(j.error || "Das hat nicht geklappt", true);
     return j;
-  } catch (e) { toast("Keine Antwort vom LoxBerry", true); return { ok: false }; }
+  } catch (e) { if (action !== "history" && (!PHONE || action !== "get")) toast("Keine Antwort vom LoxBerry", true); return { ok: false, lost: true }; }
 }
 // runs an action behind a button; the page is drawn again only if it worked, so that no input is lost
 async function run(btn, action, data, text) {
@@ -61,6 +62,7 @@ const topbar = right => `<header class="ge-top"><b>${title()}</b><span>${right |
 const problem = () => D.error ? `<div class="ge-warn"><b>${esc(D.error)}.</b>${D.data_ts ? ` Letzte Werte: ${ago(D.now - D.data_ts)}.` : ""}</div>` : "";
 
 function overview() {
+  if (!D.ready && PHONE) { root.innerHTML = `<div class="ge-hero"><div><h1 class="ge-lead">Noch keine Wallbox</h1><p class="ge-sub">Trage zuerst im LoxBerry-Plugin den Zugang zur Wallbox ein.</p></div>${wallbox("")}</div>`; return; }
   if (!D.ready) {
     root.innerHTML = `<div class="ge-hero"><div><h1 class="ge-lead">Wallbox verbinden</h1><p class="ge-sub">Dafür brauchst du die Seriennummer und das API-Token der go-e-Cloud.</p></div>${wallbox("")}</div>
       <a class="ge-pill go" data-ajax="false" href="index.php?tab=settings">${icon("plug")}Zugang eintragen</a>`
@@ -72,7 +74,7 @@ function overview() {
   const [pic, tone, text, ring] = !seen ? ["alert", "idle", "Keine Daten", ""] : !v.online ? ["alert", "bad", "Nicht erreichbar", ""] : HEAD[v.car] || HEAD[0];
   let h = topbar(seen ? "Stand " + ago(D.now - D.data_ts) : "") + problem()
     + `<div class="ge-hero"><div><span class="ge-state ${tone}">${icon(pic)}</span><h1 class="ge-lead">${text}</h1>${live && D.text.reason ? `<p class="ge-sub">${esc(D.text.reason)}</p>` : ""}
-      ${seen ? `<div class="ge-vals">${big("Energie", num(v.session_kwh, 2), "kWh")}${big("Leistung", num(v.power, 2), "kW")}</div>` : ""}</div>${wallbox(ring)}</div>`
+      ${seen ? `<div class="ge-vals">${big("Energie", num(v.session_kwh, 2), "kWh")}${big("Leistung", num(v.power, 2), "kW")}${D.price && v.connected ? big("Kosten", num(v.session_eur, 2), "€") : ""}</div>` : ""}</div>${wallbox(ring)}</div>`
     + (v.error ? `<div class="ge-warn"><b>Fehler ${v.error}:</b> ${esc(D.text.error || "siehe go-e App")}</div>` : "");
   if (D.config.control && seen) {
     const stop = v.mode === 2 || v.mode !== 1 && v.charging, amp = Math.min(Math.max(v.amp || 6, 6), D.max_amp);
@@ -98,6 +100,24 @@ function overview() {
   if (a) { a.oninput = () => { $("c-ampv").textContent = a.value; }; a.onchange = () => cmd(a, "amp", a.value); }
 }
 
+// ------------------------------------------------------------------ history
+const day = t => new Date(t * 1000).toLocaleDateString("de-AT", { weekday: "short", day: "numeric", month: "numeric", year: "numeric" });
+const clock = t => new Date(t * 1000).toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" });
+const month = m => new Date(m + "-15T12:00:00").toLocaleDateString("de-AT", { month: "long", year: "numeric" });
+const euro = x => x === null || x === undefined ? "–" : num(x, 2) + " €";
+async function history_() {
+  const h = await api("history");
+  if (TAB !== "history") return;
+  if (!h.ok) { root.innerHTML = `<h1 class="ge-lead">Verlauf</h1>` + card("", "<p>Der Verlauf ist gerade nicht abrufbar.</p>"); return; }
+  const m = h.months[0];
+  root.innerHTML = `<h1 class="ge-lead">Verlauf</h1>`
+    + card(month(m.month), `<div class="ge-vals">${big(m.part && m.eur !== null ? "Kosten mindestens" : "Kosten", m.eur === null ? "–" : num(m.eur, 2), m.eur === null ? "" : "€", "c-teal")}${big("Energie", num(m.kwh, 1), "kWh", "c-blue")}${big("Ladungen", m.n, "")}</div>
+      ${h.price === null ? `<p class="ds-hint">Für die Kosten fehlt der Strompreis. ${PHONE ? "Trage ihn im LoxBerry-Plugin unter „Einstellungen“ ein." : '<a data-ajax="false" href="index.php?tab=settings">Strompreis eintragen</a>'}</p>` : `<p class="ds-hint">Aktueller Strompreis: ${num(h.price, 1)} ct/kWh</p>`}`)
+    + card("Ladungen", h.rows.length ? h.rows.map(r => `<div class="ge-charge"><div><b>${day(r.start)}</b><span>${r.late ? "vor " : ""}${clock(r.start)} bis ${r.open ? "jetzt" : (day(r.end) === day(r.start) ? "" : day(r.end) + ", ") + clock(r.end)}${r.secs >= 60 ? `, Ladezeit ${Math.floor(r.secs / 3600)}:${String(Math.floor(r.secs % 3600 / 60)).padStart(2, "0")} h` : ""}</span></div><div><b>${euro(r.eur)}</b><span>${num(r.kwh, 1)} kWh</span></div></div>`).join("")
+      : "<p>Noch keine Ladung aufgezeichnet. Der Verlauf beginnt mit dem nächsten Anstecken.</p>")
+    + (h.months.length > 1 ? card("Monate", `<div class="ge-scroll"><table class="ge-months"><tr><th>Monat</th><th>Anzahl</th><th>Energie</th><th>Kosten</th></tr>${h.months.map(x => `<tr><td>${new Date(x.month + "-15T12:00:00").toLocaleDateString("de-AT", { month: "short", year: "numeric" })}</td><td>${x.n}</td><td>${num(x.kwh, 1)} kWh</td><td>${x.part && x.eur !== null ? "mind. " : ""}${euro(x.eur)}</td></tr>`).join("")}</table></div>`) : "");
+}
+
 // ------------------------------------------------------------------ information
 function info() {
   const v = D.values, b = D.box;
@@ -112,7 +132,7 @@ function info() {
 
 // ------------------------------------------------------------------ Loxone
 function loxone() {
-  const c = D.config, m = c.mqtt, u = c.udp, url = `${D.base}/plugins/goe/trigger.php?key=${c.trigger_key}&do=`;
+  const c = D.config, m = c.mqtt, u = c.udp, url = `${D.base}/plugins/${FOLDER}/trigger.php?key=${c.trigger_key}&do=`;
   const ms = Object.assign({}, MINISERVERS); if (!(u.ms in ms)) ms[u.ms] = u.ms;
   root.innerHTML = `<h1 class="ge-lead">Loxone</h1>`
     + card("Übertragung", `${check("t-mqtt", m.enabled, "MQTT", D.mqtt.connected ? "Verbunden" : m.enabled ? esc(D.mqtt.error || "Nicht verbunden") : "")}
@@ -141,14 +161,42 @@ function settings() {
       <p class="ds-hint">Das Token bleibt auf dem LoxBerry und geht nur verschlüsselt an die go-e-Cloud.${location.protocol === "https:" ? "" : " Diese Seite ist gerade nicht verschlüsselt: Gib es nur im eigenen Netz ein."}</p>`)
     + card("Abfrage und Steuerung", `<div class="ge-grid">${field("Mit angestecktem Auto alle … Sekunden", input("s-int", c.interval, 'inputmode="numeric"'), "5 bis 300")}${field("Ohne Auto alle … Sekunden", input("s-idle", c.interval_idle, 'inputmode="numeric"'), "5 bis 900")}</div>
       ${check("s-ctl", c.control, "Wallbox steuern", "Ausgeschaltet liest das Plugin nur und nimmt keine Befehle an.")}<div class="ge-btns">${button("s-save", "Speichern")}</div>`)
-    + serviceCard();
+    + priceCard() + phoneCard() + serviceCard();
   const show = () => { const l = $("a-mode").value === "local"; $("a-cloud").style.display = l ? "none" : ""; $("a-local").style.display = l ? "" : "none"; };
   $("a-mode").onchange = show; show();
   const save = (b, force) => run(b, "save_access", { mode: $("a-mode").value, serial: val("a-serial"), token: val("a-token"), address: val("a-addr"), anyway: force }, "Verbunden").then(r => { if (r.anyway) $("a-any").hidden = false; });
   on("a-save", b => save(b, false)); on("a-any", b => save(b, true));
   on("a-del", b => { if (confirm("Zugang löschen? Seriennummer, Token und Adresse werden vom LoxBerry entfernt.")) run(b, "remove_access", {}, "Zugang gelöscht"); });
   on("s-save", b => run(b, "save_settings", { interval: val("s-int"), interval_idle: val("s-idle"), control: $("s-ctl").checked }));
+  bindPrice();
+  bindPhone();
   bindService();
+}
+const priceCard = () => { const p = D.config.price, hint = D.price_hint, m = p.mode === "mqtt"; return card("Stromkosten", `<div class="ge-grid">${field("Preis", `<select class="ds-input" id="k-mode" data-role="none"><option value="fixed">Fester Preis</option><option value="mqtt" ${m ? "selected" : ""}>Aus einem anderen Plugin (MQTT)</option></select>`)}
+    ${field(`<span id="k-ctl">Cent je kWh</span>`, input("k-ct", p.ct ? String(p.ct).replace(".", ",") : "", 'inputmode="decimal"'), `<span id="k-cth"></span>`)}</div>
+  <div id="k-mqtt">${field("MQTT-Thema mit dem Preis in ct/kWh", input("k-topic", p.topic || hint, 'autocapitalize="off" spellcheck="false"'), hint ? "Vorgeschlagen ist der Gesamtpreis aus deinem Strommanager" : "")}</div>
+  <p class="ds-hint">${D.price === null ? "Gerade ist kein Preis bekannt." : `Gerade gelten ${num(D.price, 1)} ct/kWh.`} Gerechnet wird mit dem Preis im Moment des Ladens, auch wenn der Strom von der eigenen PV-Anlage kommt.</p>
+  <div class="ge-btns">${button("k-save", "Speichern")}</div>`); };
+function bindPrice() {
+  const show = () => { const m = $("k-mode").value === "mqtt"; $("k-mqtt").style.display = m ? "" : "none"; $("k-ctl").textContent = m ? "Ersatzpreis in Cent je kWh" : "Cent je kWh"; $("k-cth").textContent = m ? "Gilt, wenn das andere Plugin keinen Preis liefert" : "Mit Netzkosten, Abgaben und Steuer"; };
+  $("k-mode").onchange = show; show();
+  on("k-save", b => run(b, "save_price", { mode: $("k-mode").value, ct: val("k-ct"), topic: $("k-mode").value === "mqtt" ? val("k-topic") : "" }));
+}
+const appLink = () => `${D.base}/plugins/${FOLDER}/app.php?k=${D.config.app.key}`;
+const phoneCard = () => { const a = D.config.app; return card("Handy-Seite", `<p>Eine eigene Seite für das Handy, ohne LoxBerry-Anmeldung. Sie zeigt „Ladegerät“, „Verlauf“ und „Info“, aber keine Einstellungen.</p>
+  ${check("h-on", a.enabled, "Handy-Seite einschalten")}${check("h-ctl", a.control, "Darf die Wallbox steuern", "Ausgeschaltet kann man nur ansehen.")}
+  <div class="ge-btns">${button("h-save", "Speichern")}</div>
+  ${a.enabled ? `<div class="ge-share"><img id="h-qr" alt="QR-Code des Links" hidden><div><p>Mit der Kamera des Handys scannen oder den Link öffnen:</p><p><a id="h-link" data-ajax="false" target="_blank" rel="noopener" href="${esc(appLink())}">${esc(appLink())}</a></p>
+    <div class="ge-btns">${button("h-copy", "Link kopieren", "off")}${button("h-new", "Neuen Link erzeugen", "off")}</div></div></div>
+  <p class="ds-hint">Der Link gilt im Heimnetz, unterwegs per VPN. Wer ihn kennt, kann die Seite benutzen: Gib ihn nur Leuten in deinem Haushalt. Mit „Neuen Link erzeugen“ wird der alte ungültig.</p>` : ""}`); };
+function bindPhone() {
+  on("h-save", b => run(b, "save_app", { enabled: $("h-on").checked, control: $("h-ctl").checked }));
+  on("h-new", b => { if (confirm("Neuen Link erzeugen? Der alte geht dann auf keinem Handy mehr.")) run(b, "new_app_key", {}, "Neuer Link gilt"); });
+  on("h-copy", () => {                                     // navigator.clipboard is missing without https
+    const t = document.createElement("textarea"); t.value = appLink(); t.style.cssText = "position:fixed;opacity:0"; document.body.append(t); t.select();
+    const ok = document.execCommand("copy"); t.remove(); toast(ok ? "Link kopiert" : "Kopieren geht hier nicht, bitte den Link markieren", !ok);
+  });
+  if (D.config.app.enabled) api("app_qr").then(r => { const i = $("h-qr"); if (r.svg && i) { i.src = "data:image/svg+xml;base64," + r.svg; i.hidden = false; } });
 }
 const serviceCard = () => card("Dienst", `<p class="ds-label">${D.version ? "Version " + esc(D.version) + ", läuft" : D.stopped ? "Angehalten" : "Läuft nicht"}</p><div class="ge-btns">${button("v-re", D.version ? "Dienst neu starten" : "Dienst starten", "off")}${D.version ? button("v-stop", "Dienst anhalten", "off") : ""}${button("v-log", "Protokoll", "off")}</div><pre class="ge-log" id="v-out" hidden></pre>`);
 function bindService() {
@@ -159,15 +207,31 @@ function bindService() {
 
 async function load() {
   D = await api("get");
+  if (PHONE && !D.ok) {
+    const [head, text] = D.gone ? ["Link ungültig", "Dieser Link gilt nicht mehr. Hol dir im LoxBerry-Plugin unter „Einstellungen“ den aktuellen."] : D.updating ? ["Update läuft", "Das Plugin wird gerade aktualisiert. Die Seite kommt von selbst wieder."]
+      : D.lost ? ["Keine Verbindung", "Der LoxBerry ist nicht erreichbar. Bist du im WLAN zu Hause oder per VPN verbunden?"] : ["Dienst läuft nicht", "Starte ihn im LoxBerry-Plugin unter „Einstellungen“."];
+    root.innerHTML = `<div class="ge-hero"><div><h1 class="ge-lead">${head}</h1><p class="ge-sub">${text}</p></div>${wallbox("")}</div>`;
+    return;
+  }
   if (!D.ok) {
     root.innerHTML = `<h1 class="ge-lead">${D.updating ? "Das Plugin wird gerade aktualisiert" : D.stopped ? "Der Dienst ist angehalten" : "Der Dienst läuft nicht"}</h1>` + (D.updating ? "" : serviceCard());
     bindService();
     return;
   }
-  ({ overview, info, loxone, settings })[TAB]();
+  ({ overview, history: history_, info, loxone, settings })[TAB]();
 }
 if (TAB !== "help") {
   load();
   // refreshes by itself, but never while somebody is typing. The settings page stays as it is
   if (TAB !== "settings") setInterval(() => { const f = document.activeElement; if (!dirty && !document.hidden && !(f && root.contains(f) && /INPUT|SELECT/.test(f.tagName))) load(); }, 4000);
+}
+if (PHONE) {
+  document.querySelectorAll(".ge-tab").forEach(t => { t.onclick = e => {
+    e.preventDefault();
+    TAB = t.dataset.tab; dirty = false;
+    document.querySelectorAll(".ge-tab").forEach(x => { x.classList.toggle("on", x === t); if (x === t) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current"); });
+    if (D && D.ok) ({ overview, history: history_, info })[TAB]();
+    scrollTo(0, 0);
+  }; });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && !dirty) load(); });      // back from another app: fresh values at once
 }
