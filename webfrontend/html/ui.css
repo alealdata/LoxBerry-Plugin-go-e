@@ -99,10 +99,16 @@
 .ge-charge>div:last-child{text-align:right;white-space:nowrap}
 .ge-charge span{display:block;font-size:14px;color:var(--muted)}
 #ge-app summary{cursor:pointer;padding:8px 0;color:var(--blue)}
+.ge-charge .ge-btns{flex-wrap:nowrap}
+#ge-app .ge-del{color:var(--red)}
+.ge-form{display:flex;flex-direction:column;gap:12px;padding:16px;border:1px solid var(--line);border-radius:18px}
+#ge-app .ge-form h3{margin:0;font:700 17px/1.3 var(--font)}
+.ge-boxes{overflow-x:auto;background:#e4e4ea}
+.ge-boxes button{white-space:nowrap;padding:0 14px}
 .ge-share{display:flex;flex-wrap:wrap;gap:16px;align-items:center}
 .ge-share>div{flex:1 1 240px;min-width:0;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:10px}
 .ge-share img{width:180px;height:180px;border-radius:12px;background:#fff}
-@media(max-width:480px){#ge-app{padding:14px 14px 0;border-radius:20px}.ge-top{margin:-14px -14px 0;border-radius:20px 20px 0 0;padding:16px 18px}.ge-tabs{margin:16px -14px 0}.ge-hero{padding:0 4px}.ge-hero .ge-vals{gap:14px 26px}.ge-val b{font-size:24px}#ge-app .ge-tab{font-size:11px;letter-spacing:-.2px}#ge-app .ge-months{font-size:14px}#ge-app .ge-months :is(td,th){padding:9px 4px;white-space:nowrap}.ge-modes button span{font-size:12.500px}}
+@media(max-width:480px){#ge-app{padding:14px 14px 0;border-radius:20px}.ge-top{margin:-14px -14px 0;border-radius:20px 20px 0 0;padding:16px 18px}.ge-tabs{margin:16px -14px 0}.ge-charge:has(.ge-btns){flex-direction:column;gap:10px}.ge-charge>div.ge-btns{text-align:left}.ge-hero{padding:0 4px}.ge-hero .ge-vals{gap:14px 26px}.ge-val b{font-size:24px}#ge-app .ge-tab{font-size:11px;letter-spacing:-.2px}#ge-app .ge-months{font-size:14px}#ge-app .ge-months :is(td,th){padding:9px 4px;white-space:nowrap}.ge-modes button span{font-size:12.500px}}
 /* page for the phone: the whole screen */
 .ge-phone{margin:0;background:#f2f2f7;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
 .ge-phone #ge-app{display:flex;flex-direction:column;max-width:560px;min-height:100vh;min-height:100dvh;border-radius:0}

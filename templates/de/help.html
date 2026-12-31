@@ -1,10 +1,16 @@
 <section class="ds-card"><h2 class="ds-title">Zugang über die go-e-Cloud</h2>
-<ol><li>In der go-e App bei der Wallbox „Internet“ und dann „Erweiterte Einstellungen“ öffnen.</li><li>Die Cloud-API einschalten. Die App zeigt danach das API-Token.</li><li>Im Plugin unter „Einstellungen“ Seriennummer und Token eintragen, dann „Prüfen und speichern“.</li></ol>
+<ol><li>In der go-e App bei der Wallbox „Internet“ und dann „Erweiterte Einstellungen“ öffnen.</li><li>Die Cloud-API einschalten. Die App zeigt danach das API-Token.</li><li>Im Plugin unter „Einstellungen“ auf „Lader hinzufügen“ tippen, Seriennummer und Token eintragen, dann „Prüfen und speichern“.</li></ol>
 <p>Nötig ist mindestens Firmware 052. Ohne Token gibt die go-e-Cloud keine Daten heraus, das Plugin kann das nicht umgehen.</p></section>
 <section class="ds-card"><h2 class="ds-title">Die Wallbox verwaltet ein Anbieter</h2>
 <p>Hat der Anbieter die Wallbox in seinem Konto, etwa die Energie AG, kann nur er die Cloud-API einschalten und das Token weitergeben. Diesen Text kannst du ihm schicken:</p>
 <div class="ge-note"><p>Guten Tag,</p><p>ich möchte meine go-e Wallbox (Seriennummer: ______) in meine Hausautomation einbinden. Bitte schalten Sie dafür in der go-e App unter „Internet“, „Erweiterte Einstellungen“ die Cloud-API ein und senden Sie mir das dort angezeigte API-Token. Alternativ hilft mir die Freigabe der lokalen HTTP-API v2.</p><p>Ihre Steuerung über OCPP bleibt dabei bestehen. Bitte teilen Sie mir auch mit, ob ich Ladestrom sowie Start und Stopp selbst vorgeben darf.</p><p>Freundliche Grüße</p></div>
+<p>Was der Vertrieb genau tun muss, steht Schritt für Schritt auf der Seite <a target="_blank" rel="noopener" href="https://alealdata.github.io/LoxBerry-Plugin-go-e/energie-ag.html">Anleitung für die Energie AG</a>. Den Link kannst du mitschicken.</p>
 <p>Darfst du nur mitlesen, schalte in den Einstellungen „Wallbox steuern“ aus.</p></section>
+<section class="ds-card"><h2 class="ds-title">Mehrere Lader</h2>
+<ul><li>In den „Einstellungen“ kannst du bis zu 8 Lader hinzufügen, bearbeiten und löschen. Jeder braucht sein eigenes Token.</li>
+<li>Ab zwei Ladern erscheint oben auf jeder Seite ein Umschalter, auch auf der Handy-Seite.</li>
+<li>Der erste Lader hat in Loxone die Adressen <code>goe/…</code>, der zweite <code>goe/2/…</code> und so weiter. Hol dir für jeden die eigenen Vorlagen auf der Seite „Loxone“.</li>
+<li>Beim Löschen entfernt das Plugin Zugang und Ladeverlauf dieses Laders. Die Nummer wird frei, und der nächste neue Lader bekommt sie samt den Adressen in Loxone.</li></ul></section>
 <section class="ds-card"><h2 class="ds-title">Handy-Seite</h2>
 <ol><li>In den „Einstellungen“ die Handy-Seite einschalten und speichern.</li><li>Den QR-Code mit der Kamera des Handys scannen. Das Handy muss im WLAN zu Hause sein.</li><li>Für ein Symbol wie bei einer App: am iPhone in Safari „Teilen“, „Zum Home-Bildschirm“, bei Android im Browsermenü „Zum Startbildschirm hinzufügen“.</li></ol>
 <p>Unterwegs geht die Seite nur über ein VPN nach Hause. Richte dafür keine Portweiterleitung im Router ein, sonst ist der LoxBerry aus dem Internet erreichbar.</p>

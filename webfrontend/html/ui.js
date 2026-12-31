@@ -1,7 +1,9 @@
 /* go-e Charger - web page of the plugin and page for the phone (there APPKEY is set) */
 "use strict";
 const PHONE = typeof APPKEY !== "undefined";
-let D = null, dirty = false;
+let D = null, dirty = false, BOX = 0;                    // BOX: number of the chosen charger
+try { BOX = Number(localStorage.getItem("goe-box")) || 0; } catch (e) { /* not allowed: starts with the first one */ }
+function choose(id) { BOX = id; try { localStorage.setItem("goe-box", id); } catch (e) { /* only for this visit */ } }
 const root = document.getElementById("ge-root"), $ = id => document.getElementById(id);
 const esc = s => String(s === undefined || s === null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 root.addEventListener("input", () => { dirty = true; });
@@ -13,7 +15,7 @@ function toast(text, bad) {
 }
 async function api(action, data) {
   try {
-    const r = await fetch(PHONE ? "api.php" : "ajax.php", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign(PHONE ? { key: APPKEY, what: action } : { action }, data)) });
+    const r = await fetch(PHONE ? "api.php" : "ajax.php", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign(PHONE ? { key: APPKEY, what: action } : { action }, BOX ? { box: BOX } : {}, data)) });
     const j = await r.json();
     if (!j.ok && action !== "get" && action !== "history") toast(j.error || "Das hat nicht geklappt", true);
     return j;
@@ -57,7 +59,7 @@ const PHASE = { 0: "Automatische Phase", 1: "1 Phase", 2: "3 Phasen" };
 const big = (label, value, unit, cls) => `<div class="ge-val"><span class="${cls || ""}">${label}</span><b>${value}${unit ? ` <small>${unit}</small>` : ""}</b></div>`;
 const seg = (items) => `<div class="ge-seg">${items.map(([id, text, active]) => `<button type="button" data-role="none" id="${id}" class="${active ? "on" : ""}" aria-pressed="${active}">${text}</button>`).join("")}</div>`;
 const row = (key, pic, label, value, body) => `<section class="ds-card ge-fold"><button type="button" data-role="none" class="ge-row" id="r-${key}" aria-expanded="${open === key}"><span class="ge-disc">${icon(pic)}</span><span class="ge-rowt"><span>${label}</span><b>${value}</b></span>${icon("chevron", "ge-chev")}</button>${open === key ? `<div class="ge-body">${body}</div>` : ""}</section>`;
-const title = () => esc(D.box.name || (D.config.mode === "cloud" && D.config.serial ? "Wallbox " + D.config.serial : "Wallbox"));
+const title = () => esc(D.title);
 const topbar = right => `<header class="ge-top"><b>${title()}</b><span>${right || ""}</span></header>`;
 const problem = () => D.error ? `<div class="ge-warn"><b>${esc(D.error)}.</b>${D.data_ts ? ` Letzte Werte: ${ago(D.now - D.data_ts)}.` : ""}</div>` : "";
 
@@ -65,7 +67,7 @@ function overview() {
   if (!D.ready && PHONE) { root.innerHTML = `<div class="ge-hero"><div><h1 class="ge-lead">Noch keine Wallbox</h1><p class="ge-sub">Trage zuerst im LoxBerry-Plugin den Zugang zur Wallbox ein.</p></div>${wallbox("")}</div>`; return; }
   if (!D.ready) {
     root.innerHTML = `<div class="ge-hero"><div><h1 class="ge-lead">Wallbox verbinden</h1><p class="ge-sub">Dafür brauchst du die Seriennummer und das API-Token der go-e-Cloud.</p></div>${wallbox("")}</div>
-      <a class="ge-pill go" data-ajax="false" href="index.php?tab=settings">${icon("plug")}Zugang eintragen</a>`
+      <a class="ge-pill go" data-ajax="false" href="index.php?tab=settings">${icon("plug")}Lader hinzufügen</a>`
       + card("Woher kommt das Token?", `<p>Es steht in der go-e App unter „Internet“, „Erweiterte Einstellungen“. Dort muss auch die Cloud-API eingeschaltet sein.</p>
       <p>Verwaltet ein Anbieter wie die Energie AG deine Wallbox, muss er die Cloud-API einschalten und dir das Token geben. Einen Text für die Anfrage findest du in der <a href="index.php?tab=help" data-ajax="false">Hilfe</a>.</p>`);
     return;
@@ -95,7 +97,7 @@ function overview() {
   for (const n of [3, 4, 5]) on("m-" + n, b => cmd(b, "logic", n));
   for (const n of [0, 1, 3]) on("p-" + n, b => cmd(b, "phases", n));
   on("c-limgo", b => cmd(b, "limit", val("c-lim")));
-  for (const k of ["speed", "limit"]) on("r-" + k, () => { open = open === k ? "" : k; dirty = false; overview(); $("r-" + k).focus(); });
+  for (const k of ["speed", "limit"]) on("r-" + k, () => { open = open === k ? "" : k; dirty = false; draw().then(() => $("r-" + k).focus()); });
   const a = $("c-amp");
   if (a) { a.oninput = () => { $("c-ampv").textContent = a.value; }; a.onchange = () => cmd(a, "amp", a.value); }
 }
@@ -132,7 +134,7 @@ function info() {
 
 // ------------------------------------------------------------------ Loxone
 function loxone() {
-  const c = D.config, m = c.mqtt, u = c.udp, url = `${D.base}/plugins/${FOLDER}/trigger.php?key=${c.trigger_key}&do=`;
+  const c = D.config, m = c.mqtt, u = c.udp, nr = D.box_id > 1 ? D.box_id : 0, pre = m.prefix + (nr ? "/" + nr : ""), url = `${D.base}/plugins/${FOLDER}/trigger.php?key=${c.trigger_key}${nr ? "&box=" + nr : ""}&do=`;
   const ms = Object.assign({}, MINISERVERS); if (!(u.ms in ms)) ms[u.ms] = u.ms;
   root.innerHTML = `<h1 class="ge-lead">Loxone</h1>`
     + card("Übertragung", `${check("t-mqtt", m.enabled, "MQTT", D.mqtt.connected ? "Verbunden" : m.enabled ? esc(D.mqtt.error || "Nicht verbunden") : "")}
@@ -140,33 +142,61 @@ function loxone() {
       ${check("t-udp", u.enabled, "UDP direkt an den Miniserver", esc(D.udp_error))}
       <div class="ge-grid">${field("Miniserver", `<select class="ds-input" id="t-ms" data-role="none">${Object.keys(ms).map(k => `<option value="${esc(k)}" ${k === u.ms ? "selected" : ""}>${esc(ms[k])}</option>`).join("")}</select>`)}${field("UDP-Port", input("t-port", u.port, 'inputmode="numeric"'))}</div>
       <div class="ge-btns">${button("t-save", "Speichern")}</div>`)
-    + card("Vorlagen für Loxone Config", `<p>Werte kommen über einen der beiden Wege an, nimm also nur eine der ersten zwei Vorlagen. In Loxone Config bei „Virtuelle Eingänge“ oder „Virtuelle Ausgänge“ über „Vorlage importieren“ einspielen.</p>
-      <div class="ge-btns"><a class="ds-btn" data-ajax="false" download href="ajax.php?action=template&amp;kind=mqtt">Werte über MQTT</a><a class="ds-btn" data-ajax="false" download href="ajax.php?action=template&amp;kind=udp">Werte über UDP</a><a class="ds-btn" data-ajax="false" download href="ajax.php?action=template&amp;kind=out">Befehle</a></div>`)
-    + card("Aktuelle Werte", `<div class="ge-scroll"><table><tr><th>Bedeutung</th><th>MQTT-Thema</th><th>Wert</th></tr>${Object.entries(D.labels).map(([k, t]) => `<tr><td>${esc(t)}</td><td><code>${esc(m.prefix)}/${k}</code></td><td>${k in D.values ? esc(D.values[k]) : "–"}</td></tr>`).join("")}</table></div>`)
+    + card("Vorlagen für Loxone Config", `<p>Werte kommen über einen der beiden Wege an, nimm also nur eine der ersten zwei Vorlagen. In Loxone Config bei „Virtuelle Eingänge“ oder „Virtuelle Ausgänge“ über „Vorlage importieren“ einspielen.${D.chargers.length > 1 ? " Jeder Lader hat eigene Vorlagen, oben schaltest du um." : ""}</p>
+      <div class="ge-btns"><a class="ds-btn" data-ajax="false" download href="ajax.php?action=template&amp;kind=mqtt&amp;box=${D.box_id}">Werte über MQTT</a><a class="ds-btn" data-ajax="false" download href="ajax.php?action=template&amp;kind=udp&amp;box=${D.box_id}">Werte über UDP</a><a class="ds-btn" data-ajax="false" download href="ajax.php?action=template&amp;kind=out&amp;box=${D.box_id}">Befehle</a></div>`)
+    + card("Aktuelle Werte", `<div class="ge-scroll"><table><tr><th>Bedeutung</th><th>MQTT-Thema</th><th>Wert</th></tr>${Object.entries(D.labels).map(([k, t]) => `<tr><td>${esc(t)}</td><td><code>${esc(pre)}/${k}</code></td><td>${k in D.values ? esc(D.values[k]) : "–"}</td></tr>`).join("")}</table></div>`)
     + card("Befehle", `<div class="ge-scroll"><table><tr><th>Befehl</th><th>Adresse</th></tr>${[["Laden starten", "start"], ["Laden stoppen", "stop"], ["Automatik der Wallbox", "auto"], ["Ladestrom in A", "amp&value=10"], ["Phasen: 1, 3 oder 0", "phases&value=3"], ["Energielimit in kWh", "limit&value=20"], ["Lademodus: 3 Basic, 4 Eco, 5 Daily Trip", "logic&value=4"]].map(([t, d]) => `<tr><td>${t}</td><td><code>${esc(url + d)}</code></td></tr>`).join("")}</table></div>
-      <p>Über MQTT: <code>${esc(m.prefix)}/cmd/amp</code> mit dem Wert als Inhalt, ebenso <code>start</code>, <code>stop</code>, <code>auto</code>, <code>phases</code>, <code>limit</code> und <code>logic</code>.</p>
+      <p>Über MQTT: <code>${esc(pre)}/cmd/amp</code> mit dem Wert als Inhalt, ebenso <code>start</code>, <code>stop</code>, <code>auto</code>, <code>phases</code>, <code>limit</code> und <code>logic</code>.</p>
       <p class="ds-hint">Wer den Schlüssel in der Adresse kennt, kann im Heimnetz deine Wallbox steuern.</p><div class="ge-btns">${button("t-key", "Neuen Schlüssel erzeugen", "off")}</div>`);
   on("t-save", b => run(b, "save_transfer", { mqtt: $("t-mqtt").checked, prefix: val("t-prefix"), udp: $("t-udp").checked, ms: $("t-ms").value, port: val("t-port") }));
   on("t-key", b => { if (confirm("Neuen Schlüssel erzeugen? Die Befehle in Loxone gehen erst wieder, wenn du die Vorlage neu importiert hast.")) run(b, "new_key", {}, "Neuer Schlüssel gilt"); });
 }
 
 // ------------------------------------------------------------------ settings
+let edit = null;                                          // charger whose form is open: number, 0 for a new one, null for none
+function chargerForm() {
+  const c = D.chargers.find(b => b.id === edit) || { name: "", mode: "cloud", serial: "", address: "" };
+  return `<div class="ge-form"><h3>${edit ? "Lader bearbeiten" : "Neuer Lader"}</h3>
+    <div class="ge-grid">${field("Name", input("a-name", c.name, 'maxlength="40" placeholder="zum Beispiel Garage"'), "Leer lassen für den Namen aus der go-e App")}${field("Verbindung", `<select class="ds-input" id="a-mode" data-role="none"><option value="cloud">go-e-Cloud</option><option value="local" ${c.mode === "local" ? "selected" : ""}>Lokal im Heimnetz</option></select>`)}</div>
+    <div id="a-cloud" class="ge-grid">${field("Seriennummer", input("a-serial", c.serial, 'inputmode="numeric" autocomplete="off"'), "6 Ziffern, mit führenden Nullen")}${field("API-Token", input("a-token", "", `type="password" autocomplete="new-password" placeholder="${c.has_token ? "gespeichert, leer lassen zum Behalten" : ""}"`), "go-e App: Internet, Erweiterte Einstellungen")}</div>
+    <div id="a-local" class="ge-grid">${field("Adresse der Wallbox", input("a-addr", c.address, 'placeholder="192.168.1.50"'), "Die lokale HTTP-API v2 muss in der go-e App erlaubt sein")}</div>
+    <div class="ge-btns">${button("a-save", "Prüfen und speichern")}${button("a-any", "Trotzdem speichern", "off", "hidden")}${D.chargers.length ? button("a-no", "Abbrechen", "off") : ""}</div>
+    <p class="ds-hint">Das Token bleibt auf dem LoxBerry und geht nur verschlüsselt an die go-e-Cloud.${location.protocol === "https:" ? "" : " Diese Seite ist gerade nicht verschlüsselt: Gib es nur im eigenen Netz ein."}</p></div>`;
+}
+const chargerCard = () => card("Meine Lader", D.chargers.map(b => `<div class="ge-charge"><div><b>${esc(b.title)}</b><span>Lader ${b.id}, ${b.mode === "local" ? "lokal " + esc(b.address) : "Cloud " + esc(b.serial)}</span><span>${b.online ? esc(b.car || "Erreichbar") : esc(b.error || "Noch keine Daten")}</span></div>
+    <div class="ge-btns"><button type="button" data-role="none" class="ds-btn off" data-edit="${b.id}" aria-label="${esc(b.title)} bearbeiten">Bearbeiten</button><button type="button" data-role="none" class="ds-btn off ge-del" data-del="${b.id}" aria-label="${esc(b.title)} löschen">Löschen</button></div></div>`).join("")
+  + (edit !== null ? chargerForm() : D.chargers.length < D.max_chargers ? `<div class="ge-btns">${button("a-new", "Lader hinzufügen")}</div>` : `<p class="ds-hint">Mehr als ${D.max_chargers} Lader gehen nicht.</p>`));
+function bindChargers() {
+  const show = to => { edit = to; dirty = false; settings(); const f = $("a-name"); if (f) f.focus(); };
+  root.querySelectorAll("[data-edit]").forEach(b => { b.onclick = () => show(Number(b.dataset.edit)); });
+  root.querySelectorAll("[data-del]").forEach(b => { b.onclick = async () => {
+    const c = D.chargers.find(x => x.id === Number(b.dataset.del));
+    if (!confirm(`„${c.title}“ löschen? Zugang und Ladeverlauf dieses Laders werden vom LoxBerry entfernt und lassen sich nicht wiederherstellen. Die Wallbox selbst bleibt unverändert.`)) return;
+    edit = null; await run(b, "delete_charger", { id: c.id }, "Lader gelöscht");
+  }; });
+  on("a-new", () => show(0)); on("a-no", () => show(null));
+  const mode = $("a-mode");
+  if (!mode) return;
+  const kind = () => { const l = mode.value === "local"; $("a-cloud").style.display = l ? "none" : ""; $("a-local").style.display = l ? "" : "none"; };
+  mode.onchange = kind; kind();
+  const save = async (b, force) => {
+    const data = { id: edit, name: val("a-name"), mode: mode.value, serial: val("a-serial"), token: val("a-token"), address: val("a-addr"), anyway: force };
+    b.disabled = true;
+    const r = await api("save_charger", data);
+    b.disabled = false;
+    if (r.ok) { edit = null; dirty = false; choose(r.id); toast(force ? "Gespeichert" : "Verbunden"); await load(); } else if (r.anyway) $("a-any").hidden = false;
+  };
+  on("a-save", b => save(b, false)); on("a-any", b => save(b, true));
+}
 function settings() {
-  const c = D.config, local = c.mode === "local";
+  const c = D.config;
+  if (!D.chargers.length) edit = 0;
   root.innerHTML = `<h1 class="ge-lead">Einstellungen</h1>`
-    + card("Zugang zur Wallbox", `<div class="ge-grid">${field("Verbindung", `<select class="ds-input" id="a-mode" data-role="none"><option value="cloud">go-e-Cloud</option><option value="local" ${local ? "selected" : ""}>Lokal im Heimnetz</option></select>`)}</div>
-      <div id="a-cloud" class="ge-grid">${field("Seriennummer", input("a-serial", c.serial, 'inputmode="numeric" autocomplete="off"'), "6 Ziffern, mit führenden Nullen")}${field("API-Token", input("a-token", "", `type="password" autocomplete="new-password" placeholder="${c.has_token ? "gespeichert, leer lassen zum Behalten" : ""}"`), "go-e App: Internet, Erweiterte Einstellungen")}</div>
-      <div id="a-local" class="ge-grid">${field("Adresse der Wallbox", input("a-addr", c.address, 'placeholder="192.168.1.50"'), "Die lokale HTTP-API v2 muss in der go-e App erlaubt sein")}</div>
-      <div class="ge-btns">${button("a-save", "Prüfen und speichern")}${button("a-any", "Trotzdem speichern", "off", "hidden")}${c.has_token || c.address ? button("a-del", "Zugang löschen", "off") : ""}</div>
-      <p class="ds-hint">Das Token bleibt auf dem LoxBerry und geht nur verschlüsselt an die go-e-Cloud.${location.protocol === "https:" ? "" : " Diese Seite ist gerade nicht verschlüsselt: Gib es nur im eigenen Netz ein."}</p>`)
+    + chargerCard()
     + card("Abfrage und Steuerung", `<div class="ge-grid">${field("Mit angestecktem Auto alle … Sekunden", input("s-int", c.interval, 'inputmode="numeric"'), "5 bis 300")}${field("Ohne Auto alle … Sekunden", input("s-idle", c.interval_idle, 'inputmode="numeric"'), "5 bis 900")}</div>
       ${check("s-ctl", c.control, "Wallbox steuern", "Ausgeschaltet liest das Plugin nur und nimmt keine Befehle an.")}<div class="ge-btns">${button("s-save", "Speichern")}</div>`)
     + priceCard() + phoneCard() + serviceCard();
-  const show = () => { const l = $("a-mode").value === "local"; $("a-cloud").style.display = l ? "none" : ""; $("a-local").style.display = l ? "" : "none"; };
-  $("a-mode").onchange = show; show();
-  const save = (b, force) => run(b, "save_access", { mode: $("a-mode").value, serial: val("a-serial"), token: val("a-token"), address: val("a-addr"), anyway: force }, "Verbunden").then(r => { if (r.anyway) $("a-any").hidden = false; });
-  on("a-save", b => save(b, false)); on("a-any", b => save(b, true));
-  on("a-del", b => { if (confirm("Zugang löschen? Seriennummer, Token und Adresse werden vom LoxBerry entfernt.")) run(b, "remove_access", {}, "Zugang gelöscht"); });
+  bindChargers();
   on("s-save", b => run(b, "save_settings", { interval: val("s-int"), interval_idle: val("s-idle"), control: $("s-ctl").checked }));
   bindPrice();
   bindPhone();
@@ -207,6 +237,10 @@ function bindService() {
 
 async function load() {
   D = await api("get");
+  if (D.ok && D.box_id !== BOX) choose(D.box_id);
+  await draw();
+}
+async function draw() {
   if (PHONE && !D.ok) {
     const [head, text] = D.gone ? ["Link ungültig", "Dieser Link gilt nicht mehr. Hol dir im LoxBerry-Plugin unter „Einstellungen“ den aktuellen."] : D.updating ? ["Update läuft", "Das Plugin wird gerade aktualisiert. Die Seite kommt von selbst wieder."]
       : D.lost ? ["Keine Verbindung", "Der LoxBerry ist nicht erreichbar. Bist du im WLAN zu Hause oder per VPN verbunden?"] : ["Dienst läuft nicht", "Starte ihn im LoxBerry-Plugin unter „Einstellungen“."];
@@ -218,20 +252,27 @@ async function load() {
     bindService();
     return;
   }
-  ({ overview, history: history_, info, loxone, settings })[TAB]();
+  await ({ overview, history: history_, info, loxone, settings })[TAB]();
+  // more than one charger: a switch below the head of the page
+  root.querySelectorAll(".ge-boxes").forEach(x => x.remove());
+  if (D.chargers.length > 1 && TAB !== "settings") {
+    (root.querySelector(":scope > .ge-top") || root.firstElementChild).insertAdjacentHTML("afterend", `<div class="ge-seg ge-boxes" role="group" aria-label="Lader">${D.chargers.map(b => `<button type="button" data-role="none" data-box="${b.id}" class="${b.id === D.box_id ? "on" : ""}" aria-pressed="${b.id === D.box_id}">${esc(b.title)}</button>`).join("")}</div>`);
+    root.querySelectorAll("[data-box]").forEach(b => { b.onclick = () => { choose(Number(b.dataset.box)); open = ""; dirty = false; load(); }; });
+  }
 }
 if (TAB !== "help") {
   load();
   // refreshes by itself, but never while somebody is typing. The settings page stays as it is
-  if (TAB !== "settings") setInterval(() => { const f = document.activeElement; if (!dirty && !document.hidden && !(f && root.contains(f) && /INPUT|SELECT/.test(f.tagName))) load(); }, 4000);
+  setInterval(() => { const f = document.activeElement; if (TAB !== "settings" && TAB !== "help" && !dirty && !document.hidden && !(f && root.contains(f) && /INPUT|SELECT/.test(f.tagName))) load(); }, 4000);
 }
 if (PHONE) {
-  document.querySelectorAll(".ge-tab").forEach(t => { t.onclick = e => {
-    e.preventDefault();
-    TAB = t.dataset.tab; dirty = false;
-    document.querySelectorAll(".ge-tab").forEach(x => { x.classList.toggle("on", x === t); if (x === t) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current"); });
-    if (D && D.ok) ({ overview, history: history_, info })[TAB]();
-    scrollTo(0, 0);
-  }; });
+  document.querySelectorAll(".ge-tab").forEach(t => { t.onclick = e => { e.preventDefault(); go(t.dataset.tab); }; });
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !dirty) load(); });      // back from another app: fresh values at once
+}
+// other page without loading: phone and demo
+function go(tab) {
+  TAB = tab; dirty = false;
+  document.querySelectorAll(".ge-tab").forEach(x => { const on = x.dataset.tab === tab; x.classList.toggle("on", on); if (on) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current"); });
+  if (D) draw();
+  scrollTo(0, 0);
 }

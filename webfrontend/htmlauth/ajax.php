@@ -14,10 +14,10 @@ function fail($text) { out(array('ok' => false, 'error' => $text)); }
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['action']) && $_GET['action'] === 'template') {
     $names = array('udp' => 'VIU_go-e.xml', 'mqtt' => 'VIU_go-e_MQTT.xml', 'out' => 'VO_go-e.xml');
     $kind = isset($_GET['kind']) && is_string($_GET['kind']) && isset($names[$_GET['kind']]) ? $_GET['kind'] : 'udp';
-    $a = ge_ask(array('action' => 'template', 'kind' => $kind, 'base' => ge_base()), 20);
+    $a = ge_ask(array('action' => 'template', 'kind' => $kind, 'box' => isset($_GET['box']) && is_string($_GET['box']) ? substr($_GET['box'], 0, 3) : '', 'base' => ge_base()), 20);
     if (empty($a['ok'])) fail($a['error']);
     header('Content-Type: application/xml; charset=utf-8');
-    header('Content-Disposition: attachment; filename="' . $names[$kind] . '"');
+    header('Content-Disposition: attachment; filename="' . (isset($_GET['box']) && preg_match('/^[2-9]$/', (string)$_GET['box']) ? str_replace('go-e', 'go-e' . $_GET['box'], $names[$kind]) : $names[$kind]) . '"');
     echo $a['xml'];
     exit;
 }

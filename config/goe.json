@@ -1,8 +1,5 @@
 {
- "mode": "cloud",
- "serial": "",
- "token": "",
- "address": "",
+ "chargers": [],
  "interval": 15,
  "interval_idle": 60,
  "control": true,

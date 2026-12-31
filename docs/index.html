@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer"><meta name="description" content="Demo des LoxBerry-Plugins go-e Charger mit erfundenen Daten">
+<title>go-e Charger für LoxBerry – Demo</title>
+<style>/* In the style of the go-e app (4.9): light grey page, dark bar, white rounded cards, blue accent. No web fonts: the LoxBerry may be offline */
+#ge-app,#ge-toast{--bg:#f2f2f7;--surface:#fff;--soft:#ededf0;--line:#dcdce2;--ink:#1f2430;--dark:#272d3a;--muted:#66666d;--blue:#006eb8;--green:#34c759;--red:#d9291c;--teal:#00806f;--violet:#9a3f94;--font:"Open Sans",system-ui,"Segoe UI",Roboto,sans-serif}
+#ge-app{max-width:820px;margin:0 auto;box-sizing:border-box;padding:20px 20px 0;border-radius:28px;background:var(--bg);color:var(--ink);font:400 16px/1.5 var(--font);text-shadow:none;text-align:left}
+#ge-app *{box-sizing:border-box}
+#ge-app [hidden]{display:none!important}
+#ge-root{display:flex;flex-direction:column;gap:18px;min-height:420px}
+#ge-app p,#ge-app h1,#ge-app h2{margin:0}
+#ge-app ul,#ge-app ol{margin:0;padding-left:22px}
+#ge-app a:not(.ds-btn):not(.ge-pill):not(.ge-tab){color:var(--blue)}
+#ge-app button{font-family:var(--font);text-shadow:none;cursor:pointer}
+#ge-app button:disabled{opacity:.5;cursor:wait}
+#ge-app :is(button,a,input,select,summary):focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.ge-i{width:24px;height:24px;flex:none}
+/* top */
+.ge-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 16px;margin:-20px -20px 0;padding:18px 24px;background:var(--dark);color:#fff;border-radius:28px 28px 0 0}
+.ge-top b{font-size:17px;overflow-wrap:anywhere}
+.ge-top span{font-size:14px;color:#d5d8e0}
+.ge-hero{display:flex;justify-content:space-between;gap:16px;padding:4px 8px 0}
+.ge-hero>div{min-width:0}
+.ge-lead{font:700 clamp(28px,6vw,38px)/1.15 var(--font);color:var(--ink)}
+.ge-sub{color:var(--muted);padding-top:6px}
+.ge-state{display:inline-grid;place-items:center;width:40px;height:40px;border-radius:50%;margin-bottom:10px;color:#fff;background:#7d8494}
+.ge-state.good{background:var(--green)}.ge-state.wait{background:var(--blue)}.ge-state.bad{background:var(--red)}
+.ge-vals{display:flex;flex-wrap:wrap;gap:16px 44px}
+.ge-hero .ge-vals{padding-top:24px}
+.ge-val span{display:block;font-size:15px;color:var(--muted)}
+.ge-val b{font:700 28px/1.25 var(--font);white-space:nowrap}
+.ge-val small{font-size:.62em}
+.ge-val .c-blue{color:var(--blue)}.ge-val .c-teal{color:var(--teal)}.ge-val .c-violet{color:var(--violet)}
+.ge-box{width:clamp(92px,24vw,128px);height:auto;flex:none;align-self:center;filter:drop-shadow(0 8px 12px rgba(31,36,48,.18))}
+.ge-ring{stroke:#c9ccd4;transform-origin:60px 146px}
+.ge-box.ready .ge-ring{stroke:#2f9be6}.ge-box.wait .ge-ring{stroke:#f5b400}.ge-box.bad .ge-ring{stroke:var(--red)}
+.ge-box.busy .ge-ring{stroke:#2f9be6;animation:ge-turn 4s linear infinite}
+.ge-box.busy .ge-ring circle{stroke-dasharray:.1 10.110 .1 10.110 .1 10.110 .1 10.110 .1 10.110 .1 10.110 .1 10.110 .1 10.110 .1 10.110 .1 10.110 .1 10.110 .1 10.110 .1 112}
+@keyframes ge-turn{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.ge-box.busy .ge-ring{animation:none}}
+/* main button, modes, rows */
+#ge-app .ge-pill{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:68px;border:0;border-radius:34px;background:var(--surface);font:700 20px/1.2 var(--font);text-decoration:none}
+#ge-app .ge-pill.stop{color:var(--red)}
+#ge-app .ge-pill.go{color:var(--blue)}
+.ge-modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--surface);border-radius:24px;padding:0 8px}
+.ge-modes button{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;border:0;border-radius:16px;background:none;color:var(--ink);padding:20px 6px 18px}
+.ge-modes button b{font-size:16px}
+.ge-modes button .ge-i{width:28px;height:28px}
+.ge-modes button span{font-size:14px;line-height:1.4;color:var(--muted)}
+.ge-modes button.on{color:var(--blue)}
+.ge-modes button.on::before{content:"";position:absolute;top:0;left:50%;width:70px;margin-left:-35px;height:5px;border-radius:0 0 5px 5px;background:var(--blue);box-shadow:0 5px 12px rgba(0,110,184,.45)}
+.ds-card{display:flex;flex-direction:column;gap:14px;min-width:0;padding:20px;border-radius:24px;background:var(--surface)}
+.ge-fold{padding:0;gap:0}
+#ge-app .ge-row{display:flex;align-items:center;gap:14px;width:100%;border:0;border-radius:24px;background:none;color:var(--ink);text-align:left;padding:18px 20px}
+.ge-disc{display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:50%;background:var(--dark);color:#fff}
+.ge-rowt{flex:1;min-width:0}
+.ge-rowt span{display:block;font-size:14px;color:var(--muted)}
+.ge-rowt b{font-size:16px}
+.ge-chev{color:#8b8b93;transition:transform .15s}
+[aria-expanded=true]>.ge-chev{transform:rotate(90deg)}
+.ge-body{display:flex;flex-direction:column;gap:12px;padding:0 20px 20px}
+.ge-seg{display:flex;background:var(--soft);border-radius:14px;padding:4px;gap:4px}
+.ge-seg button{flex:1;min-height:44px;border:0;border-radius:11px;background:none;color:var(--ink);font-size:15px;padding:0 6px}
+.ge-seg button.on{background:var(--dark);color:#fff;font-weight:600}
+#ge-app input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--blue)}
+.ge-line{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-bottom:1px solid var(--line)}
+.ge-line:last-child{border-bottom:0}
+.ge-line span:last-child{color:var(--muted);text-align:right;overflow-wrap:anywhere}
+.ge-last{font-size:14px;color:var(--muted);padding:0 8px}
+/* forms */
+.ds-title{font:700 20px/1.3 var(--font);color:var(--ink)}
+.ds-label{font-size:14px;color:var(--muted)}
+.ds-btn{display:inline-flex;align-items:center;min-height:44px;border:0;border-radius:22px;padding:0 20px;background:var(--blue);color:#fff;font:700 15px/1.2 var(--font);text-decoration:none}
+#ge-app a.ds-btn{color:#fff}
+#ge-app .ds-btn.off{background:var(--soft);color:var(--ink)}
+.ds-field{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:14px;font-weight:700}
+.ds-input{width:100%;min-height:46px;border:1px solid #c3c3cc;border-radius:14px;padding:10px 14px;background:var(--surface);color:var(--ink);font:400 16px/1.3 var(--font)}
+.ds-hint{font-size:13px;font-weight:400;color:var(--muted)}
+.ds-check{display:flex;align-items:flex-start;gap:10px;padding:6px 0}
+.ds-check input{width:22px;height:22px;flex:none;accent-color:var(--blue)}
+.ge-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px 20px}
+.ge-btns{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ge-warn{background:#fde8e6;border-radius:18px;padding:14px 18px}
+.ge-note{background:#e4eff8;border-radius:18px;padding:14px 18px}
+.ge-note .ds-btn{margin-top:8px}
+#ge-app .ge-note .ds-btn.off{display:flex;background:var(--surface);color:var(--blue)}
+.ge-note p+p{padding-top:8px}
+#ge-app code{background:var(--soft);padding:1px 6px;border-radius:6px;font-size:14px;word-break:break-all}
+#ge-app table{border-collapse:collapse;width:100%;font-size:15px}
+#ge-app td,#ge-app th{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.ge-scroll{overflow-x:auto}
+.ge-log{max-height:360px;overflow:auto;background:var(--dark);color:#eef1ff;padding:14px;border-radius:16px;font-size:13px;white-space:pre-wrap;margin:0}
+/* bar with the pages */
+.ge-tabs{position:sticky;bottom:0;z-index:5;display:flex;margin:20px -20px 0;border-top:1px solid var(--line);border-radius:0 0 28px 28px;background:var(--bg)}
+#ge-app .ge-tab{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 2px 14px;color:#6d6d76;font:600 13px/1.2 var(--font);text-decoration:none}
+#ge-app .ge-tab.on{color:var(--dark);font-weight:700}
+.ge-tab svg{width:26px;height:26px}
+#ge-toast{position:fixed;bottom:96px;left:50%;transform:translateX(-50%);background:var(--dark);color:#fff;padding:12px 20px;border-radius:22px;opacity:0;pointer-events:none;z-index:9999;max-width:90%;font:400 16px/1.4 var(--font);text-shadow:none}
+#ge-toast.show{opacity:1}
+#ge-toast.bad{background:var(--red)}
+.ge-charge{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--line)}
+.ge-charge:last-child{border-bottom:0}
+.ge-charge>div:last-child{text-align:right;white-space:nowrap}
+.ge-charge span{display:block;font-size:14px;color:var(--muted)}
+#ge-app summary{cursor:pointer;padding:8px 0;color:var(--blue)}
+.ge-charge .ge-btns{flex-wrap:nowrap}
+#ge-app .ge-del{color:var(--red)}
+.ge-form{display:flex;flex-direction:column;gap:12px;padding:16px;border:1px solid var(--line);border-radius:18px}
+#ge-app .ge-form h3{margin:0;font:700 17px/1.3 var(--font)}
+.ge-boxes{overflow-x:auto;background:#e4e4ea}
+.ge-boxes button{white-space:nowrap;padding:0 14px}
+.ge-share{display:flex;flex-wrap:wrap;gap:16px;align-items:center}
+.ge-share>div{flex:1 1 240px;min-width:0;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:10px}
+.ge-share img{width:180px;height:180px;border-radius:12px;background:#fff}
+@media(max-width:480px){#ge-app{padding:14px 14px 0;border-radius:20px}.ge-top{margin:-14px -14px 0;border-radius:20px 20px 0 0;padding:16px 18px}.ge-tabs{margin:16px -14px 0}.ge-charge:has(.ge-btns){flex-direction:column;gap:10px}.ge-charge>div.ge-btns{text-align:left}.ge-hero{padding:0 4px}.ge-hero .ge-vals{gap:14px 26px}.ge-val b{font-size:24px}#ge-app .ge-tab{font-size:11px;letter-spacing:-.2px}#ge-app .ge-months{font-size:14px}#ge-app .ge-months :is(td,th){padding:9px 4px;white-space:nowrap}.ge-modes button span{font-size:12.500px}}
+/* page for the phone: the whole screen */
+.ge-phone{margin:0;background:#f2f2f7;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+.ge-phone #ge-app{display:flex;flex-direction:column;max-width:560px;min-height:100vh;min-height:100dvh;border-radius:0}
+.ge-phone #ge-root{flex:1}
+.ge-phone .ge-top{border-radius:0;padding-top:calc(18px + env(safe-area-inset-top))}
+.ge-phone .ge-tabs{border-radius:0;padding-bottom:env(safe-area-inset-bottom)}
+</style>
+<style>
+body{margin:0;background:#e2e6ee;color:#1f2430;font:16px/1.5 "Open Sans",system-ui,"Segoe UI",Roboto,sans-serif}
+.dm{max-width:820px;margin:0 auto;padding:24px 14px 48px}
+.dm h1{font-size:26px;line-height:1.2;margin:0 0 6px}.dm p{margin:0 0 12px;max-width:70ch}.dm a{color:#005c9c}
+.dm-seg{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 18px}
+.dm-seg button{min-height:44px;border:0;border-radius:22px;padding:0 18px;background:#fff;color:#1f2430;font:600 15px/1.2 inherit;font-family:inherit;cursor:pointer}
+.dm-seg button[aria-pressed=true]{background:#272d3a;color:#fff}
+.dm :focus-visible{outline:3px solid #006eb8;outline-offset:2px}
+.dm-key{margin-top:28px;padding:22px 24px;border-radius:24px;background:#fff}.dm-key h2{margin:0 0 6px;font-size:21px}
+.dm-key a.go{display:inline-flex;align-items:center;min-height:48px;padding:0 22px;border-radius:24px;background:#006eb8;color:#fff;font-weight:700;text-decoration:none}
+.dm footer{margin-top:24px;font-size:14px;color:#4c5160}
+</style></head>
+<body><div class="dm">
+<h1>go-e Charger für LoxBerry</h1>
+<p>Demo der Version 0.5.0 mit zwei erfundenen Wallboxen. Du kannst alles ausprobieren, auch Lader hinzufügen und löschen. Beim Neuladen beginnt die Demo von vorne. Eine Minute Laden dauert hier eine Sekunde.</p>
+<div class="dm-seg" id="dm-scene" role="group" aria-label="Zustand der gewählten Wallbox"></div>
+<div id="ge-app"><div id="ge-root">Lade …</div><nav class="ge-tabs" aria-label="Seiten"><a class="ge-tab on" data-tab="overview" href="#"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M12 2a6 6 0 0 1 6 6v8a6 6 0 0 1-12 0V8a6 6 0 0 1 6-6zm1 8.500a3.700 3.700 0 1 0 0 7.400 3.700 3.700 0 0 0 0-7.400zM9 7.500A1.200 1.200 0 1 0 9 9.900 1.200 1.200 0 0 0 9 7.500z"/></svg>Ladegerät</a><a class="ge-tab" data-tab="history" href="#"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zm-1.100 4v5.600l4.200 2.500 1.100-1.800-3.100-1.800V7z"/></svg>Verlauf</a><a class="ge-tab" data-tab="info" href="#"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 12h4v8H4zM10 4h4v16h-4zM16 9h4v11h-4z"/></svg>Info</a><a class="ge-tab" data-tab="loxone" href="#"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M12 3 2.500 11H5v9h14v-9h2.500zm-1.200 7.500h2.400v2.300h2.300v2.400h-2.300v2.300h-2.400v-2.300H8.500v-2.400h2.300z"/></svg>Loxone</a><a class="ge-tab" data-tab="settings" href="#"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="m10.300 2-.5 2.700-1.700.9-2.500-1-1.700 2.900 2 1.900v2.200l-2 1.900 1.700 2.900 2.500-1 1.700.9.5 2.700h3.400l.5-2.700 1.700-.9 2.500 1 1.700-2.900-2-1.900V9.400l2-1.900-1.700-2.900-2.500 1-1.700-.9-.5-2.700zM12 7.500a3 3 0 1 1 0 6 3 3 0 0 1 0-6z"/></svg>Einstellungen</a></nav></div>
+<section class="dm-key"><h2>Noch kein API-Key?</h2>
+<p>Verwaltet ein Anbieter wie die Energie AG deine Wallbox, muss er den Key freischalten. Die Anleitung zeigt Schritt für Schritt, was der Vertrieb dafür tun muss, und enthält einen fertigen Text für deine Anfrage.</p>
+<a class="go" href="energie-ag.html">Anleitung für die Energie AG öffnen</a></section>
+<footer>Inoffizielles Projekt ohne Verbindung zur go-e GmbH oder zur Energie AG. <a href="https://github.com/alealdata/LoxBerry-Plugin-go-e">Quellcode und Download auf GitHub</a></footer>
+</div><div id="ge-toast" role="status"></div>
+<script>
+const DEMO={"labels": {"online": "Wallbox erreichbar", "car": "Fahrzeugstatus", "connected": "Auto angesteckt", "charging": "Lädt", "allowed": "Laden freigegeben", "power": "Ladeleistung kW", "power_l1": "Leistung L1 kW", "power_l2": "Leistung L2 kW", "power_l3": "Leistung L3 kW", "current_l1": "Strom L1 A", "current_l2": "Strom L2 A", "current_l3": "Strom L3 A", "voltage_l1": "Spannung L1 V", "voltage_l2": "Spannung L2 V", "voltage_l3": "Spannung L3 V", "phases": "Aktive Phasen", "session_kwh": "Geladen seit Anstecken kWh", "total_kwh": "Zählerstand kWh", "session_eur": "Kosten seit Anstecken €", "month_kwh": "Geladen diesen Monat kWh", "month_eur": "Kosten diesen Monat €", "amp": "Eingestellter Strom A", "amp_allowed": "Erlaubter Strom A", "amp_max": "Höchster Strom A", "mode": "Ladevorgabe", "logic": "Lademodus", "phase_mode": "Phasenmodus", "limit_kwh": "Energielimit kWh", "temperature": "Temperatur °C", "error": "Fehlercode", "reason": "Grund", "age": "Alter der Daten s", "cmd_failed": "Befehl fehlgeschlagen"}, "reason": {"0": "Keine Daten vom Laderegler", "1": "Zu heiß", "2": "Wartet auf Freigabe (RFID oder App)", "3": "Laden ist erzwungen", "4": "Laden ist gesperrt", "5": "Zeitplan sperrt", "6": "Energielimit erreicht", "7": "Günstiger Strompreis", "8": "Testladung", "9": "Zeit bis zur Abfahrt ist knapp", "10": "Geplante Ladung", "11": "Geplante Ladung, Uhrzeit fehlt", "12": "PV-Überschuss", "13": "Normalbetrieb", "14": "Zeitplan erlaubt", "15": "Normalbetrieb", "16": "Strompreis zu hoch", "17": "Strompreis zu hoch", "18": "Wartet auf die geplante Ladung", "19": "Hält das Auto wach", "20": "Pause ist nicht erlaubt", "22": "Simuliert Abstecken", "23": "Schaltet die Phasen um", "24": "Mindestpause", "26": "Fehler", "27": "Lastmanagement sperrt", "28": "Der Betreiber (OCPP) gibt nicht frei", "29": "Wartet nach Verbindungsabbruch", "30": "Adapter sperrt", "31": "Netzfrequenz zu niedrig", "32": "Schieflast", "33": "Speicher entlädt für das Auto", "34": "Netzüberwachung", "35": "Verbindung zum Betreiber (OCPP) fehlt"}, "car": {"0": "Unbekannt", "1": "Kein Auto", "2": "Lädt", "3": "Wartet auf das Auto", "4": "Angesteckt, lädt nicht", "5": "Fehler"}, "version": "0.5.0", "max": 8};
+let TAB="overview";const FOLDER="goe",MINISERVERS={"1":"Haus"};
+const startDemo=(()=>{
+// plays the service of the plugin: two invented chargers, one second is one minute
+const SPEED = 60, PRICE = { mode: "mqtt", ct: 0, topic: "solarweb/gesamt_ct" };
+const now = () => Date.now() / 1000;
+const rows = (seed, list) => list.map(([d, h, hours, kwh, ct]) => { const t = new Date(); t.setDate(t.getDate() - d); t.setHours(h, seed, 0, 0); const s = Math.floor(t / 1000); return { start: s, end: s + hours * 3600, kwh, eur: Math.round(kwh * ct) / 100, secs: Math.round(kwh / 9.6 * 3600), late: false }; });
+const sim = (car, wh, more) => Object.assign({ car, wh, frc: 0, lmo: 4, amp: 16, psm: 0, dwo: 0, eto: 1846000, offline: false, eur: wh / 1000 * .189, start: now() - wh / 11000 * 3600, seen: now(), cmd: null }, more);
+const S = {
+  price: PRICE, control: true, app: { enabled: false, control: true, key: "d3m0d3m0d3m0d3m0d3m0d3m0d3m0d3m0" }, mqtt: { enabled: true, prefix: "goe" }, udp: { enabled: false, ms: "1", port: 7074 }, interval: 15, interval_idle: 60, trigger_key: "d3m0d3m0d3m0d3m0d3m0d3m0", stopped: false,
+  chargers: [
+    { id: 1, name: "Garage", mode: "cloud", serial: "000001", address: "", has_token: true, sim: sim(2, 8430), rows: rows(12, [[2, 19, 11, 34.2, 17.8], [5, 21, 9, 22.6, 16.1], [9, 18, 12, 41.7, 18.4], [14, 13, 4, 12.9, 14.2], [23, 20, 10, 38.1, 17.2], [34, 19, 11, 29.4, 19.3], [47, 22, 8, 18.8, 16.6]]) },
+    { id: 2, name: "Carport", mode: "local", serial: "", address: "192.168.1.50", has_token: false, sim: sim(1, 0, { lmo: 3, eto: 512000 }), rows: rows(40, [[1, 17, 3, 9.8, 21.4], [6, 8, 5, 14.3, 15.2], [12, 18, 3, 11.1, 20.8], [29, 17, 4, 16.5, 19.9]]) }
+  ]
+};
+const CENT = 18.9;
+function step(c) {
+  const m = c.sim, t = now(), dt = (t - m.seen) * SPEED; m.seen = t;
+  if (m.car !== 2 || m.offline) return;
+  const add = power(m) * dt / 3.6, room = m.dwo ? Math.max(0, m.dwo - m.wh) : 1e9, wh = Math.min(add, room, Math.max(0, 52000 - m.wh));
+  m.wh += wh; m.eto += wh; m.eur += wh / 1000 * CENT / 100;
+  if (wh < add) m.car = 4;
+}
+const phases = m => m.psm === 1 ? 1 : 3;
+const power = m => m.car === 2 ? phases(m) * 230 * (m.amp - .2) / 1000 : 0;
+function values(c) {
+  const m = c.sim, p = power(m), n = phases(m), on = i => m.car === 2 && i <= n, h = history(c), month = h.months[0], v = {};
+  const all = { online: +!m.offline, car: m.car, connected: +(m.car > 1), charging: +(m.car === 2), allowed: +(m.frc !== 1), power: p, phases: m.car === 2 ? n : 0, session_kwh: m.wh / 1000, total_kwh: m.eto / 1000, session_eur: m.car > 1 ? m.eur : 0, month_kwh: month.kwh, month_eur: month.eur || 0,
+    amp: m.amp, amp_allowed: m.frc === 1 ? 0 : 16, amp_max: 16, mode: m.frc, logic: m.lmo, phase_mode: m.psm, limit_kwh: m.dwo / 1000, temperature: 31.5, error: 0, reason: reason(m), age: 2, cmd_failed: 0 };
+  [1, 2, 3].forEach(i => { all["power_l" + i] = on(i) ? p / n : 0; all["current_l" + i] = on(i) ? m.amp - .2 : 0; all["voltage_l" + i] = 229 + i; });
+  for (const k in DEMO.labels) if (k in all) v[k] = Math.round(all[k] * 1000) / 1000;
+  return v;
+}
+const reason = m => m.frc === 1 ? 4 : m.frc === 2 ? 3 : m.dwo && m.wh >= m.dwo ? 6 : m.lmo === 4 ? 7 : m.lmo === 5 ? 10 : 15;
+function history(c) {
+  const m = c.sim, all = (m.car > 1 && m.wh >= 100 ? [{ start: m.start, end: now(), kwh: m.wh / 1000, eur: m.eur, secs: m.wh / 11000 * 3600, late: false, open: true }] : []).concat(c.rows), by = {};
+  const key = t => { const d = new Date(t * 1000); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); };
+  by[key(now())] = { month: key(now()), n: 0, kwh: 0, eur: null };
+  all.forEach(r => { const k = key(r.start), x = by[k] = by[k] || { month: k, n: 0, kwh: 0, eur: null }; x.n++; x.kwh += r.kwh; x.eur = (x.eur || 0) + r.eur; });
+  return { ok: true, rows: all, months: Object.values(by).sort((a, b) => a.month < b.month ? 1 : -1), price: CENT };
+}
+const bad = error => ({ ok: false, error }), nope = () => bad("Das geht in der Demo nicht");
+const find = id => S.chargers.find(c => c.id === Number(id));
+const chosen = q => find(q.box) || S.chargers[0];
+const title = c => c.name || (c.id === 1 ? "Wallbox" : "Wallbox " + c.id);
+function finish(m, rowsOf) { if (m.car > 1 && m.wh >= 100) rowsOf.unshift({ start: m.start, end: now(), kwh: m.wh / 1000, eur: m.eur, secs: m.wh / 11000 * 3600, late: false }); }
+const ACT = {
+  get: q => {
+    const c = chosen(q), m = c && c.sim, v = c ? values(c) : {};
+    return { ok: true, version: S.stopped ? "" : DEMO.version, stopped: S.stopped, now: now(), base: "http://192.168.1.20", ready: !!c, box_id: c ? c.id : 0, title: c ? title(c) : "Wallbox", max_chargers: DEMO.max,
+      config: { interval: S.interval, interval_idle: S.interval_idle, control: S.control, trigger_key: S.trigger_key, app: S.app, price: S.price, mqtt: S.mqtt, udp: S.udp },
+      chargers: S.chargers.map(b => ({ id: b.id, name: b.name, mode: b.mode, serial: b.serial, address: b.address, has_token: b.has_token, title: title(b), online: !b.sim.offline, error: b.sim.offline ? "Der Zugang stimmt, aber die Wallbox liefert der Cloud gerade keine Daten" : "", car: DEMO.car[b.sim.car] })),
+      values: v, error: m && m.offline ? "Der Zugang stimmt, aber die Wallbox liefert der Cloud gerade keine Daten" : "", data_ts: c ? now() - (m.offline ? 900 : 2) : 0, last_cmd: m ? m.cmd : null, max_amp: 16,
+      text: { car: c ? DEMO.car[m.car] : "", error: "", reason: c ? DEMO.reason[v.reason] : "" }, box: { name: c ? title(c) : "", type: "go-eCharger", firmware: "60.4", ocpp: !!c && c.id === 1 },
+      mqtt: { connected: S.mqtt.enabled, error: "" }, udp_error: "", labels: DEMO.labels, price: S.price.mode === "mqtt" ? CENT : S.price.ct || null, price_hint: "solarweb/gesamt_ct" };
+  },
+  history: q => { const c = chosen(q); return c ? history(c) : { ok: true, rows: [], months: [{ month: "2026-12", n: 0, kwh: 0, eur: null }], price: CENT }; },
+  command: q => {
+    const c = chosen(q), m = c && c.sim, x = Number(String(q.value || "0").replace(",", "."));
+    if (!S.control) return bad("Steuern ist in den Einstellungen ausgeschaltet");
+    if (!m || m.offline) return bad("Die Wallbox ist nicht erreichbar");
+    const run = () => { if (m.car > 1) m.car = m.frc === 1 || m.dwo && m.wh >= m.dwo || m.wh >= 52000 ? 4 : 2; };
+    const text = { start: () => { m.frc = 2; return "Laden starten"; }, stop: () => { m.frc = 1; return "Laden stoppen"; }, auto: () => { m.frc = 0; return "Automatik der Wallbox"; }, amp: () => { m.amp = Math.min(16, Math.max(6, x)); return `Ladestrom ${m.amp} A`; },
+      phases: () => { m.psm = { 0: 0, 1: 1, 3: 2 }[x]; return ["Phasen automatisch", "1-phasig laden", "3-phasig laden"][m.psm]; }, limit: () => { m.dwo = x > 0 && x <= 200 ? x * 1000 : 0; return m.dwo ? `Energielimit ${String(x).replace(".", ",")} kWh` : "Energielimit aus"; }, logic: () => { m.lmo = x; return "Lademodus " + { 3: "Basic", 4: "Eco", 5: "Daily Trip" }[x]; } }[q.do]();
+    run(); m.cmd = { ts: now(), text, source: "Webseite", state: "sent", error: "" };
+    return { ok: true, text };
+  },
+  save_charger: q => {
+    const old = q.id ? find(q.id) : null, serial = String(q.serial || "").replace(/\s/g, "");
+    if (q.mode === "local" ? !/^[A-Za-z0-9][\w.\-]*(:\d+)?$/.test(q.address || "") : false) return bad("Adresse der Wallbox fehlt oder ist ungültig");
+    if (q.mode !== "local" && !/^\d{1,10}$/.test(serial)) return bad("Seriennummer fehlt (Ziffern, steht auf der Wallbox)");
+    if (q.mode !== "local" && !q.token && !(old && old.has_token)) return bad("API-Token fehlt. In der Demo geht jeder Text, bitte kein echtes Token");
+    const entry = { name: String(q.name || "").trim(), mode: q.mode, serial: q.mode === "local" ? "" : serial.padStart(6, "0"), address: q.mode === "local" ? q.address : "", has_token: q.mode !== "local" };
+    if (S.chargers.some(b => b !== old && b.mode === entry.mode && b.serial === entry.serial && b.address === entry.address)) return bad("Dieser Lader ist schon eingetragen");
+    if (old) { Object.assign(old, entry); return { ok: true, id: old.id }; }
+    let id = 1; while (find(id)) id++;
+    S.chargers.push(Object.assign({ id, sim: sim(1, 0, { eto: 0 }), rows: [] }, entry)); S.chargers.sort((a, b) => a.id - b.id);
+    return { ok: true, id };
+  },
+  delete_charger: q => { S.chargers = S.chargers.filter(b => b.id !== Number(q.id)); return { ok: true }; },
+  save_settings: q => { Object.assign(S, { interval: Number(q.interval) || 15, interval_idle: Number(q.interval_idle) || 60, control: q.control }); return { ok: true }; },
+  save_price: q => { S.price = { mode: q.mode, ct: Number(String(q.ct).replace(",", ".")) || 0, topic: q.topic || "" }; return { ok: true }; },
+  save_app: q => { S.app = Object.assign({}, S.app, { enabled: q.enabled, control: q.control }); return { ok: true }; },
+  save_transfer: q => { S.mqtt = { enabled: q.mqtt, prefix: q.prefix || "goe" }; S.udp = { enabled: q.udp, ms: q.ms, port: Number(q.port) || 7074 }; return { ok: true }; },
+  app_qr: () => ({ ok: true, svg: "" }), log: () => ({ ok: true, log: "Protokoll der Demo: Dienst gestartet, Wallbox antwortet" })
+};
+window.fetch = async (url, o) => {
+  const q = JSON.parse(o.body); S.chargers.forEach(step);
+  const a = (Object.prototype.hasOwnProperty.call(ACT, q.action) ? ACT[q.action] : nope)(q);
+  await new Promise(r => setTimeout(r, 80));
+  return { json: async () => JSON.parse(JSON.stringify(a)) };
+};
+function startDemo() {
+  const scenes = [["Auto lädt", m => { if (m.car < 2 || m.wh >= 52000) Object.assign(m, sim(2, 0, { lmo: m.lmo, amp: m.amp, psm: m.psm, eto: m.eto })); m.car = 2; m.frc = 0; m.dwo = 0; }], ["Auto angesteckt", m => { if (m.car < 2) Object.assign(m, sim(4, 21400, { lmo: m.lmo, eto: m.eto })); m.car = 4; m.frc = 0; }],
+    ["Kein Auto", (m, c) => { finish(m, c.rows); m.car = 1; m.wh = 0; m.eur = 0; }], ["Nicht erreichbar", m => { m.offline = true; }]];
+  const box = document.getElementById("dm-scene"), cur = () => { const c = find(BOX) || S.chargers[0]; return !c ? -1 : c.sim.offline ? 3 : c.sim.car === 2 ? 0 : c.sim.car === 1 ? 2 : 1; };
+  const mark = () => box.querySelectorAll("button").forEach((b, i) => { b.setAttribute("aria-pressed", i === cur()); b.disabled = !S.chargers.length; });
+  scenes.forEach(([name, fn], i) => { const b = document.createElement("button"); b.type = "button"; b.textContent = name; b.onclick = () => { const c = find(BOX) || S.chargers[0]; if (!c) return; if (i !== 3) c.sim.offline = false; c.sim.seen = now(); fn(c.sim, c); go("overview"); load(); mark(); }; box.append(b); });
+  mark(); setInterval(mark, 500);
+  document.addEventListener("click", e => {
+    const a = e.target.closest("#ge-app a"); if (!a) return;
+    const href = a.getAttribute("href"), tab = a.dataset.tab || (href.match(/^index\.php\?tab=(\w+)/) || [])[1];
+    if (/^https:/.test(href)) return;
+    e.preventDefault();
+    if (tab === "help") location.href = "energie-ag.html"; else if (tab) go(tab); else toast("Das geht in der Demo nicht", true);
+  }, true);
+}
+
+return startDemo;
+})();
+</script>
+<script>
+/* go-e Charger - web page of the plugin and page for the phone (there APPKEY is set) */
+"use strict";
+const PHONE = typeof APPKEY !== "undefined";
+let D = null, dirty = false, BOX = 0;                    // BOX: number of the chosen charger
+try { BOX = Number(localStorage.getItem("goe-box")) || 0; } catch (e) { /* not allowed: starts with the first one */ }
+function choose(id) { BOX = id; try { localStorage.setItem("goe-box", id); } catch (e) { /* only for this visit */ } }
+const root = document.getElementById("ge-root"), $ = id => document.getElementById(id);
+const esc = s => String(s === undefined || s === null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+root.addEventListener("input", () => { dirty = true; });
+
+function toast(text, bad) {
+  const t = $("ge-toast");
+  t.textContent = text; t.className = "show" + (bad ? " bad" : "");
+  clearTimeout(t.h); t.h = setTimeout(() => { t.className = ""; }, bad ? 8000 : 3500);
+}
+async function api(action, data) {
+  try {
+    const r = await fetch(PHONE ? "api.php" : "ajax.php", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign(PHONE ? { key: APPKEY, what: action } : { action }, BOX ? { box: BOX } : {}, data)) });
+    const j = await r.json();
+    if (!j.ok && action !== "get" && action !== "history") toast(j.error || "Das hat nicht geklappt", true);
+    return j;
+  } catch (e) { if (action !== "history" && (!PHONE || action !== "get")) toast("Keine Antwort vom LoxBerry", true); return { ok: false, lost: true }; }
+}
+// runs an action behind a button; the page is drawn again only if it worked, so that no input is lost
+async function run(btn, action, data, text) {
+  btn.disabled = true;
+  const r = await api(action, data);
+  btn.disabled = false;
+  if (r.ok) { dirty = false; toast(r.text || text || "Gespeichert"); await load(); }
+  return r;
+}
+const num = (v, d) => v === undefined ? "–" : Number(v).toLocaleString("de-AT", { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 });
+const ago = s => s < 90 ? `vor ${Math.max(0, Math.round(s))}\u00a0s` : s < 5400 ? `vor ${Math.round(s / 60)}\u00a0min` : s < 172800 ? `vor ${Math.round(s / 3600)}\u00a0h` : `vor ${Math.round(s / 86400)} Tagen`;
+const card = (title, body) => `<section class="ds-card">${title ? `<h2 class="ds-title">${title}</h2>` : ""}${body}</section>`;
+const field = (label, input, hint) => `<label class="ds-field">${label}${input}${hint ? `<span class="ds-hint">${hint}</span>` : ""}</label>`;
+const input = (id, value, more) => `<input class="ds-input" id="${id}" value="${esc(value)}" ${more || ""} data-role="none">`;
+const check = (id, on, label, hint) => `<label class="ds-check"><input type="checkbox" data-role="none" id="${id}" ${on ? "checked" : ""}><span>${label}${hint ? `<br><span class="ds-hint">${hint}</span>` : ""}</span></label>`;
+const button = (id, text, cls, more) => `<button type="button" data-role="none" class="ds-btn ${cls || ""}" id="${id}" ${more || ""}>${text}</button>`;
+const val = id => $(id).value.trim();
+const on = (id, fn) => { const e = $(id); if (e) e.onclick = () => fn(e); };
+
+// ------------------------------------------------------------------ pictures (own drawings)
+const ICON = {
+  bolt: '<path d="M13 2 5 13.5h5.5L9 22l9-12.5h-6z"/>', plug: '<path d="M8 2v5H6v5a6 6 0 0 0 5 5.9V22h2v-4.100A6 6 0 0 0 18 12V7h-2V2h-2v5h-4V2z"/>', pause: '<path d="M7 5h4v14H7zM13 5h4v14h-4z"/>', check: '<path d="m9.500 17.500-5-5 1.800-1.800 3.200 3.200 8.200-8.200 1.800 1.800z"/>',
+  alert: '<path d="M10.700 4h2.600v10h-2.600zM10.700 16.500h2.600v2.700h-2.600z"/>', power: '<path d="M11 3h2v9h-2z"/><path d="M7.500 6.300A8 8 0 1 0 16.500 6.300" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  leaf: '<path d="M20 4H11a7 7 0 0 0-5.600 11.200L3.500 19l1.500 1.500 3.300-2.100A7 7 0 0 0 20 13zM8.500 16.500 15 9.500l1 1-6.500 6.500z" fill-rule="evenodd"/>', basic: '<path d="M7 4h6a4 4 0 0 1 2.600 7A4.500 4.500 0 0 1 13.500 20H7zm2.400 2.300v4h3.400a2 2 0 0 0 0-4zm0 6.200v5.200h3.900a2.600 2.600 0 0 0 0-5.200z" fill-rule="evenodd"/>',
+  clock: '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="m8.500 13 2.500 2.500 4.500-4.500M3 6l3-3M21 6l-3-3"/></g>', gauge: '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 4a8 8 0 1 0 0 16"/><path d="M12 4a8 8 0 0 1 0 16" stroke-dasharray=".1 4.200"/><path d="m12 12-2.500-2.500"/></g>',
+  battery: '<path d="M9 2h6v2h2v18H7V4h2zm0 4v6h6V6z" fill-rule="evenodd"/>', chevron: '<path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+};
+const icon = (n, cls) => `<svg class="ge-i ${cls || ""}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${ICON[n]}</svg>`;
+// the wallbox; its LED ring shows the state. The delay keeps the ring turning steadily although the page is drawn again and again
+const wallbox = state => `<svg class="ge-box ${state}" viewBox="0 0 120 220" aria-hidden="true"><path d="M52 0h16v14H52z" fill="#1c1f26"/><rect x="46" y="10" width="28" height="14" rx="4" fill="#2b2f38"/><rect x="8" y="22" width="104" height="184" rx="52" fill="#fff" stroke="#dcdce2"/>
+  <circle cx="26" cy="104" r="8" fill="#2b2f38"/><circle cx="60" cy="146" r="33" fill="#23262d"/><circle cx="60" cy="146" r="25" fill="none" stroke="#3a3e48" stroke-width="2"/><g class="ge-ring" style="animation-delay:-${Date.now() % 4000}ms"><circle cx="60" cy="146" r="39" fill="none" stroke-width="5" stroke-linecap="round" stroke-dasharray=".1 10.110"/></g></svg>`;
+
+// ------------------------------------------------------------------ charger
+let open = "";                                            // the row that is unfolded
+const HEAD = { 0: ["alert", "bad", "Status unbekannt", ""], 1: ["plug", "idle", "Bereit zum Laden", "ready"], 2: ["bolt", "good", "Auto wird geladen", "busy"], 3: ["pause", "wait", "Wartet auf das Auto", "wait"], 4: ["check", "idle", "Auto angesteckt", "wait"], 5: ["alert", "bad", "Fehler", "bad"] };
+const PHASE = { 0: "Automatische Phase", 1: "1 Phase", 2: "3 Phasen" };
+const big = (label, value, unit, cls) => `<div class="ge-val"><span class="${cls || ""}">${label}</span><b>${value}${unit ? ` <small>${unit}</small>` : ""}</b></div>`;
+const seg = (items) => `<div class="ge-seg">${items.map(([id, text, active]) => `<button type="button" data-role="none" id="${id}" class="${active ? "on" : ""}" aria-pressed="${active}">${text}</button>`).join("")}</div>`;
+const row = (key, pic, label, value, body) => `<section class="ds-card ge-fold"><button type="button" data-role="none" class="ge-row" id="r-${key}" aria-expanded="${open === key}"><span class="ge-disc">${icon(pic)}</span><span class="ge-rowt"><span>${label}</span><b>${value}</b></span>${icon("chevron", "ge-chev")}</button>${open === key ? `<div class="ge-body">${body}</div>` : ""}</section>`;
+const title = () => esc(D.title);
+const topbar = right => `<header class="ge-top"><b>${title()}</b><span>${right || ""}</span></header>`;
+const problem = () => D.error ? `<div class="ge-warn"><b>${esc(D.error)}.</b>${D.data_ts ? ` Letzte Werte: ${ago(D.now - D.data_ts)}.` : ""}</div>` : "";
+
+function overview() {
+  if (!D.ready && PHONE) { root.innerHTML = `<div class="ge-hero"><div><h1 class="ge-lead">Noch keine Wallbox</h1><p class="ge-sub">Trage zuerst im LoxBerry-Plugin den Zugang zur Wallbox ein.</p></div>${wallbox("")}</div>`; return; }
+  if (!D.ready) {
+    root.innerHTML = `<div class="ge-hero"><div><h1 class="ge-lead">Wallbox verbinden</h1><p class="ge-sub">Dafür brauchst du die Seriennummer und das API-Token der go-e-Cloud.</p></div>${wallbox("")}</div>
+      <a class="ge-pill go" data-ajax="false" href="index.php?tab=settings">${icon("plug")}Lader hinzufügen</a>`
+      + card("Woher kommt das Token?", `<p>Es steht in der go-e App unter „Internet“, „Erweiterte Einstellungen“. Dort muss auch die Cloud-API eingeschaltet sein.</p>
+      <p>Verwaltet ein Anbieter wie die Energie AG deine Wallbox, muss er die Cloud-API einschalten und dir das Token geben. Einen Text für die Anfrage findest du in der <a href="index.php?tab=help" data-ajax="false">Hilfe</a>.</p>`);
+    return;
+  }
+  const v = D.values, seen = D.data_ts > 0, c = D.last_cmd, live = seen && v.online;
+  const [pic, tone, text, ring] = !seen ? ["alert", "idle", "Keine Daten", ""] : !v.online ? ["alert", "bad", "Nicht erreichbar", ""] : HEAD[v.car] || HEAD[0];
+  let h = topbar(seen ? "Stand " + ago(D.now - D.data_ts) : "") + problem()
+    + `<div class="ge-hero"><div><span class="ge-state ${tone}">${icon(pic)}</span><h1 class="ge-lead">${text}</h1>${live && D.text.reason ? `<p class="ge-sub">${esc(D.text.reason)}</p>` : ""}
+      ${seen ? `<div class="ge-vals">${big("Energie", num(v.session_kwh, 2), "kWh")}${big("Leistung", num(v.power, 2), "kW")}${D.price && v.connected ? big("Kosten", num(v.session_eur, 2), "€") : ""}</div>` : ""}</div>${wallbox(ring)}</div>`
+    + (v.error ? `<div class="ge-warn"><b>Fehler ${v.error}:</b> ${esc(D.text.error || "siehe go-e App")}</div>` : "");
+  if (D.config.control && seen) {
+    const stop = v.mode === 2 || v.mode !== 1 && v.charging, amp = Math.min(Math.max(v.amp || 6, 6), D.max_amp);
+    const mode = (n, pic, name, hint) => `<button type="button" data-role="none" id="m-${n}" class="${v.logic === n ? "on" : ""}" aria-pressed="${v.logic === n}"><b>${name}</b>${icon(pic)}<span>${hint}</span></button>`;
+    h += `<button type="button" data-role="none" class="ge-pill ${stop ? "stop" : "go"}" id="c-main">${icon("power")}${stop ? "Stopp" : "Start"}</button>`
+      + (v.mode ? `<div class="ge-note">${v.mode === 2 ? "Das Laden ist erzwungen." : "Das Laden ist gestoppt."} Der Lademodus wirkt erst wieder mit der Automatik. ${button("c-auto", "Automatik einschalten", "off")}</div>` : "")
+      + `<section class="ge-modes">${mode(4, "leaf", "Eco", "Umweltfreundlich und günstig")}${mode(3, "basic", "Basic", "Ohne besondere Vorgaben")}${mode(5, "clock", "Daily Trip", "Energie zur bestimmten Zeit")}</section>`
+      + row("speed", "gauge", "Ladegeschwindigkeit", `${num(v.amp)} Ampere & ${PHASE[v.phase_mode] || "Phase unbekannt"}`, `<label for="c-amp">Ladestrom: <b><span id="c-ampv">${amp}</span> Ampere</b></label><input type="range" data-role="none" id="c-amp" min="6" max="${D.max_amp}" step="1" value="${amp}">
+          ${seg([["p-0", "Automatisch", v.phase_mode === 0], ["p-1", "1-phasig", v.phase_mode === 1], ["p-3", "3-phasig", v.phase_mode === 2]])}
+          <p class="ds-hint">Erlaubt sind gerade ${num(v.amp_allowed)} A. Vorgaben des Betreibers (OCPP, Lastmanagement) gehen vor.</p>`)
+      + row("limit", "battery", "Energielimit", v.limit_kwh ? num(v.limit_kwh, v.limit_kwh % 1 ? 1 : 0) + " kWh" : "Kein Limit", `<label for="c-lim">Laden beenden nach … kWh (0 = kein Limit)</label><div class="ge-btns">${input("c-lim", num(v.limit_kwh || 0, v.limit_kwh % 1 ? 1 : 0), 'inputmode="decimal" style="width:120px"')}${button("c-limgo", "Setzen")}</div>`)
+      + (c ? `<p class="${c.state === "failed" ? "ge-warn" : "ge-last"}">${esc(c.text)} (${esc(c.source)}, ${ago(D.now - c.ts)}): ${c.state === "sent" ? "gesendet" : c.state === "waiting" ? "wird gesendet …" : "nicht ausgeführt. " + esc(c.error)}</p>` : "");
+  }
+  root.innerHTML = h;
+  const cmd = (b, d, value) => run(b, "command", { do: d, value });
+  on("c-main", b => cmd(b, b.classList.contains("stop") ? "stop" : "start"));
+  on("c-auto", b => cmd(b, "auto"));
+  for (const n of [3, 4, 5]) on("m-" + n, b => cmd(b, "logic", n));
+  for (const n of [0, 1, 3]) on("p-" + n, b => cmd(b, "phases", n));
+  on("c-limgo", b => cmd(b, "limit", val("c-lim")));
+  for (const k of ["speed", "limit"]) on("r-" + k, () => { open = open === k ? "" : k; dirty = false; draw().then(() => $("r-" + k).focus()); });
+  const a = $("c-amp");
+  if (a) { a.oninput = () => { $("c-ampv").textContent = a.value; }; a.onchange = () => cmd(a, "amp", a.value); }
+}
+
+// ------------------------------------------------------------------ history
+const day = t => new Date(t * 1000).toLocaleDateString("de-AT", { weekday: "short", day: "numeric", month: "numeric", year: "numeric" });
+const clock = t => new Date(t * 1000).toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" });
+const month = m => new Date(m + "-15T12:00:00").toLocaleDateString("de-AT", { month: "long", year: "numeric" });
+const euro = x => x === null || x === undefined ? "–" : num(x, 2) + " €";
+async function history_() {
+  const h = await api("history");
+  if (TAB !== "history") return;
+  if (!h.ok) { root.innerHTML = `<h1 class="ge-lead">Verlauf</h1>` + card("", "<p>Der Verlauf ist gerade nicht abrufbar.</p>"); return; }
+  const m = h.months[0];
+  root.innerHTML = `<h1 class="ge-lead">Verlauf</h1>`
+    + card(month(m.month), `<div class="ge-vals">${big(m.part && m.eur !== null ? "Kosten mindestens" : "Kosten", m.eur === null ? "–" : num(m.eur, 2), m.eur === null ? "" : "€", "c-teal")}${big("Energie", num(m.kwh, 1), "kWh", "c-blue")}${big("Ladungen", m.n, "")}</div>
+      ${h.price === null ? `<p class="ds-hint">Für die Kosten fehlt der Strompreis. ${PHONE ? "Trage ihn im LoxBerry-Plugin unter „Einstellungen“ ein." : '<a data-ajax="false" href="index.php?tab=settings">Strompreis eintragen</a>'}</p>` : `<p class="ds-hint">Aktueller Strompreis: ${num(h.price, 1)} ct/kWh</p>`}`)
+    + card("Ladungen", h.rows.length ? h.rows.map(r => `<div class="ge-charge"><div><b>${day(r.start)}</b><span>${r.late ? "vor " : ""}${clock(r.start)} bis ${r.open ? "jetzt" : (day(r.end) === day(r.start) ? "" : day(r.end) + ", ") + clock(r.end)}${r.secs >= 60 ? `, Ladezeit ${Math.floor(r.secs / 3600)}:${String(Math.floor(r.secs % 3600 / 60)).padStart(2, "0")} h` : ""}</span></div><div><b>${euro(r.eur)}</b><span>${num(r.kwh, 1)} kWh</span></div></div>`).join("")
+      : "<p>Noch keine Ladung aufgezeichnet. Der Verlauf beginnt mit dem nächsten Anstecken.</p>")
+    + (h.months.length > 1 ? card("Monate", `<div class="ge-scroll"><table class="ge-months"><tr><th>Monat</th><th>Anzahl</th><th>Energie</th><th>Kosten</th></tr>${h.months.map(x => `<tr><td>${new Date(x.month + "-15T12:00:00").toLocaleDateString("de-AT", { month: "short", year: "numeric" })}</td><td>${x.n}</td><td>${num(x.kwh, 1)} kWh</td><td>${x.part && x.eur !== null ? "mind. " : ""}${euro(x.eur)}</td></tr>`).join("")}</table></div>`) : "");
+}
+
+// ------------------------------------------------------------------ information
+function info() {
+  const v = D.values, b = D.box;
+  if (!D.data_ts) { root.innerHTML = `<h1 class="ge-lead">Informationen</h1>${problem()}` + card("", "<p>Noch keine Daten von der Wallbox.</p>"); return; }
+  const line = (k, x) => x ? `<div class="ge-line"><span>${k}</span><span>${esc(x)}</span></div>` : "";
+  root.innerHTML = `<h1 class="ge-lead">Informationen</h1>${problem()}`
+    + card("Energie", `<div class="ge-vals">${big("Seit Anstecken", num(v.session_kwh, 2), "kWh", "c-blue")}${big("Zählerstand", num(v.total_kwh), "kWh", "c-teal")}${big("Leistung", num(v.power, 2), "kW", "c-violet")}</div>`)
+    + card("Phasen", `<div class="ge-scroll"><table><tr><th></th><th>Strom</th><th>Spannung</th><th>Leistung</th></tr>${[1, 2, 3].map(i => `<tr><th>L${i}</th><td>${num(v["current_l" + i], 1)} A</td><td>${num(v["voltage_l" + i])} V</td><td>${num(v["power_l" + i], 2)} kW</td></tr>`).join("")}</table></div>`)
+    + card("Ladestrom", `<div class="ge-vals">${big("Eingestellt", num(v.amp), "A", "c-blue")}${big("Erlaubt", num(v.amp_allowed), "A", "c-teal")}${big("Höchstwert", num(v.amp_max), "A")}</div>`)
+    + card("Gerät", line("Name", b.name) + line("Modell", b.type) + line("Firmware", b.firmware) + line("Temperatur", v.temperature === undefined ? "" : num(v.temperature, 1) + " °C") + line("OCPP", b.ocpp ? "Eingeschaltet" : "Aus") + line("Zustand", D.text.reason) + line("Stand", ago(D.now - D.data_ts)));
+}
+
+// ------------------------------------------------------------------ Loxone
+function loxone() {
+  const c = D.config, m = c.mqtt, u = c.udp, nr = D.box_id > 1 ? D.box_id : 0, pre = m.prefix + (nr ? "/" + nr : ""), url = `${D.base}/plugins/${FOLDER}/trigger.php?key=${c.trigger_key}${nr ? "&box=" + nr : ""}&do=`;
+  const ms = Object.assign({}, MINISERVERS); if (!(u.ms in ms)) ms[u.ms] = u.ms;
+  root.innerHTML = `<h1 class="ge-lead">Loxone</h1>`
+    + card("Übertragung", `${check("t-mqtt", m.enabled, "MQTT", D.mqtt.connected ? "Verbunden" : m.enabled ? esc(D.mqtt.error || "Nicht verbunden") : "")}
+      <div class="ge-grid">${field("MQTT-Thema", input("t-prefix", m.prefix))}</div>
+      ${check("t-udp", u.enabled, "UDP direkt an den Miniserver", esc(D.udp_error))}
+      <div class="ge-grid">${field("Miniserver", `<select class="ds-input" id="t-ms" data-role="none">${Object.keys(ms).map(k => `<option value="${esc(k)}" ${k === u.ms ? "selected" : ""}>${esc(ms[k])}</option>`).join("")}</select>`)}${field("UDP-Port", input("t-port", u.port, 'inputmode="numeric"'))}</div>
+      <div class="ge-btns">${button("t-save", "Speichern")}</div>`)
+    + card("Vorlagen für Loxone Config", `<p>Werte kommen über einen der beiden Wege an, nimm also nur eine der ersten zwei Vorlagen. In Loxone Config bei „Virtuelle Eingänge“ oder „Virtuelle Ausgänge“ über „Vorlage importieren“ einspielen.${D.chargers.length > 1 ? " Jeder Lader hat eigene Vorlagen, oben schaltest du um." : ""}</p>
+      <div class="ge-btns"><a class="ds-btn" data-ajax="false" download href="ajax.php?action=template&amp;kind=mqtt&amp;box=${D.box_id}">Werte über MQTT</a><a class="ds-btn" data-ajax="false" download href="ajax.php?action=template&amp;kind=udp&amp;box=${D.box_id}">Werte über UDP</a><a class="ds-btn" data-ajax="false" download href="ajax.php?action=template&amp;kind=out&amp;box=${D.box_id}">Befehle</a></div>`)
+    + card("Aktuelle Werte", `<div class="ge-scroll"><table><tr><th>Bedeutung</th><th>MQTT-Thema</th><th>Wert</th></tr>${Object.entries(D.labels).map(([k, t]) => `<tr><td>${esc(t)}</td><td><code>${esc(pre)}/${k}</code></td><td>${k in D.values ? esc(D.values[k]) : "–"}</td></tr>`).join("")}</table></div>`)
+    + card("Befehle", `<div class="ge-scroll"><table><tr><th>Befehl</th><th>Adresse</th></tr>${[["Laden starten", "start"], ["Laden stoppen", "stop"], ["Automatik der Wallbox", "auto"], ["Ladestrom in A", "amp&value=10"], ["Phasen: 1, 3 oder 0", "phases&value=3"], ["Energielimit in kWh", "limit&value=20"], ["Lademodus: 3 Basic, 4 Eco, 5 Daily Trip", "logic&value=4"]].map(([t, d]) => `<tr><td>${t}</td><td><code>${esc(url + d)}</code></td></tr>`).join("")}</table></div>
+      <p>Über MQTT: <code>${esc(pre)}/cmd/amp</code> mit dem Wert als Inhalt, ebenso <code>start</code>, <code>stop</code>, <code>auto</code>, <code>phases</code>, <code>limit</code> und <code>logic</code>.</p>
+      <p class="ds-hint">Wer den Schlüssel in der Adresse kennt, kann im Heimnetz deine Wallbox steuern.</p><div class="ge-btns">${button("t-key", "Neuen Schlüssel erzeugen", "off")}</div>`);
+  on("t-save", b => run(b, "save_transfer", { mqtt: $("t-mqtt").checked, prefix: val("t-prefix"), udp: $("t-udp").checked, ms: $("t-ms").value, port: val("t-port") }));
+  on("t-key", b => { if (confirm("Neuen Schlüssel erzeugen? Die Befehle in Loxone gehen erst wieder, wenn du die Vorlage neu importiert hast.")) run(b, "new_key", {}, "Neuer Schlüssel gilt"); });
+}
+
+// ------------------------------------------------------------------ settings
+let edit = null;                                          // charger whose form is open: number, 0 for a new one, null for none
+function chargerForm() {
+  const c = D.chargers.find(b => b.id === edit) || { name: "", mode: "cloud", serial: "", address: "" };
+  return `<div class="ge-form"><h3>${edit ? "Lader bearbeiten" : "Neuer Lader"}</h3>
+    <div class="ge-grid">${field("Name", input("a-name", c.name, 'maxlength="40" placeholder="zum Beispiel Garage"'), "Leer lassen für den Namen aus der go-e App")}${field("Verbindung", `<select class="ds-input" id="a-mode" data-role="none"><option value="cloud">go-e-Cloud</option><option value="local" ${c.mode === "local" ? "selected" : ""}>Lokal im Heimnetz</option></select>`)}</div>
+    <div id="a-cloud" class="ge-grid">${field("Seriennummer", input("a-serial", c.serial, 'inputmode="numeric" autocomplete="off"'), "6 Ziffern, mit führenden Nullen")}${field("API-Token", input("a-token", "", `type="password" autocomplete="new-password" placeholder="${c.has_token ? "gespeichert, leer lassen zum Behalten" : ""}"`), "go-e App: Internet, Erweiterte Einstellungen")}</div>
+    <div id="a-local" class="ge-grid">${field("Adresse der Wallbox", input("a-addr", c.address, 'placeholder="192.168.1.50"'), "Die lokale HTTP-API v2 muss in der go-e App erlaubt sein")}</div>
+    <div class="ge-btns">${button("a-save", "Prüfen und speichern")}${button("a-any", "Trotzdem speichern", "off", "hidden")}${D.chargers.length ? button("a-no", "Abbrechen", "off") : ""}</div>
+    <p class="ds-hint">Das Token bleibt auf dem LoxBerry und geht nur verschlüsselt an die go-e-Cloud.${location.protocol === "https:" ? "" : " Diese Seite ist gerade nicht verschlüsselt: Gib es nur im eigenen Netz ein."}</p></div>`;
+}
+const chargerCard = () => card("Meine Lader", D.chargers.map(b => `<div class="ge-charge"><div><b>${esc(b.title)}</b><span>Lader ${b.id}, ${b.mode === "local" ? "lokal " + esc(b.address) : "Cloud " + esc(b.serial)}</span><span>${b.online ? esc(b.car || "Erreichbar") : esc(b.error || "Noch keine Daten")}</span></div>
+    <div class="ge-btns"><button type="button" data-role="none" class="ds-btn off" data-edit="${b.id}" aria-label="${esc(b.title)} bearbeiten">Bearbeiten</button><button type="button" data-role="none" class="ds-btn off ge-del" data-del="${b.id}" aria-label="${esc(b.title)} löschen">Löschen</button></div></div>`).join("")
+  + (edit !== null ? chargerForm() : D.chargers.length < D.max_chargers ? `<div class="ge-btns">${button("a-new", "Lader hinzufügen")}</div>` : `<p class="ds-hint">Mehr als ${D.max_chargers} Lader gehen nicht.</p>`));
+function bindChargers() {
+  const show = to => { edit = to; dirty = false; settings(); const f = $("a-name"); if (f) f.focus(); };
+  root.querySelectorAll("[data-edit]").forEach(b => { b.onclick = () => show(Number(b.dataset.edit)); });
+  root.querySelectorAll("[data-del]").forEach(b => { b.onclick = async () => {
+    const c = D.chargers.find(x => x.id === Number(b.dataset.del));
+    if (!confirm(`„${c.title}“ löschen? Zugang und Ladeverlauf dieses Laders werden vom LoxBerry entfernt und lassen sich nicht wiederherstellen. Die Wallbox selbst bleibt unverändert.`)) return;
+    edit = null; await run(b, "delete_charger", { id: c.id }, "Lader gelöscht");
+  }; });
+  on("a-new", () => show(0)); on("a-no", () => show(null));
+  const mode = $("a-mode");
+  if (!mode) return;
+  const kind = () => { const l = mode.value === "local"; $("a-cloud").style.display = l ? "none" : ""; $("a-local").style.display = l ? "" : "none"; };
+  mode.onchange = kind; kind();
+  const save = async (b, force) => {
+    const data = { id: edit, name: val("a-name"), mode: mode.value, serial: val("a-serial"), token: val("a-token"), address: val("a-addr"), anyway: force };
+    b.disabled = true;
+    const r = await api("save_charger", data);
+    b.disabled = false;
+    if (r.ok) { edit = null; dirty = false; choose(r.id); toast(force ? "Gespeichert" : "Verbunden"); await load(); } else if (r.anyway) $("a-any").hidden = false;
+  };
+  on("a-save", b => save(b, false)); on("a-any", b => save(b, true));
+}
+function settings() {
+  const c = D.config;
+  if (!D.chargers.length) edit = 0;
+  root.innerHTML = `<h1 class="ge-lead">Einstellungen</h1>`
+    + chargerCard()
+    + card("Abfrage und Steuerung", `<div class="ge-grid">${field("Mit angestecktem Auto alle … Sekunden", input("s-int", c.interval, 'inputmode="numeric"'), "5 bis 300")}${field("Ohne Auto alle … Sekunden", input("s-idle", c.interval_idle, 'inputmode="numeric"'), "5 bis 900")}</div>
+      ${check("s-ctl", c.control, "Wallbox steuern", "Ausgeschaltet liest das Plugin nur und nimmt keine Befehle an.")}<div class="ge-btns">${button("s-save", "Speichern")}</div>`)
+    + priceCard() + phoneCard() + serviceCard();
+  bindChargers();
+  on("s-save", b => run(b, "save_settings", { interval: val("s-int"), interval_idle: val("s-idle"), control: $("s-ctl").checked }));
+  bindPrice();
+  bindPhone();
+  bindService();
+}
+const priceCard = () => { const p = D.config.price, hint = D.price_hint, m = p.mode === "mqtt"; return card("Stromkosten", `<div class="ge-grid">${field("Preis", `<select class="ds-input" id="k-mode" data-role="none"><option value="fixed">Fester Preis</option><option value="mqtt" ${m ? "selected" : ""}>Aus einem anderen Plugin (MQTT)</option></select>`)}
+    ${field(`<span id="k-ctl">Cent je kWh</span>`, input("k-ct", p.ct ? String(p.ct).replace(".", ",") : "", 'inputmode="decimal"'), `<span id="k-cth"></span>`)}</div>
+  <div id="k-mqtt">${field("MQTT-Thema mit dem Preis in ct/kWh", input("k-topic", p.topic || hint, 'autocapitalize="off" spellcheck="false"'), hint ? "Vorgeschlagen ist der Gesamtpreis aus deinem Strommanager" : "")}</div>
+  <p class="ds-hint">${D.price === null ? "Gerade ist kein Preis bekannt." : `Gerade gelten ${num(D.price, 1)} ct/kWh.`} Gerechnet wird mit dem Preis im Moment des Ladens, auch wenn der Strom von der eigenen PV-Anlage kommt.</p>
+  <div class="ge-btns">${button("k-save", "Speichern")}</div>`); };
+function bindPrice() {
+  const show = () => { const m = $("k-mode").value === "mqtt"; $("k-mqtt").style.display = m ? "" : "none"; $("k-ctl").textContent = m ? "Ersatzpreis in Cent je kWh" : "Cent je kWh"; $("k-cth").textContent = m ? "Gilt, wenn das andere Plugin keinen Preis liefert" : "Mit Netzkosten, Abgaben und Steuer"; };
+  $("k-mode").onchange = show; show();
+  on("k-save", b => run(b, "save_price", { mode: $("k-mode").value, ct: val("k-ct"), topic: $("k-mode").value === "mqtt" ? val("k-topic") : "" }));
+}
+const appLink = () => `${D.base}/plugins/${FOLDER}/app.php?k=${D.config.app.key}`;
+const phoneCard = () => { const a = D.config.app; return card("Handy-Seite", `<p>Eine eigene Seite für das Handy, ohne LoxBerry-Anmeldung. Sie zeigt „Ladegerät“, „Verlauf“ und „Info“, aber keine Einstellungen.</p>
+  ${check("h-on", a.enabled, "Handy-Seite einschalten")}${check("h-ctl", a.control, "Darf die Wallbox steuern", "Ausgeschaltet kann man nur ansehen.")}
+  <div class="ge-btns">${button("h-save", "Speichern")}</div>
+  ${a.enabled ? `<div class="ge-share"><img id="h-qr" alt="QR-Code des Links" hidden><div><p>Mit der Kamera des Handys scannen oder den Link öffnen:</p><p><a id="h-link" data-ajax="false" target="_blank" rel="noopener" href="${esc(appLink())}">${esc(appLink())}</a></p>
+    <div class="ge-btns">${button("h-copy", "Link kopieren", "off")}${button("h-new", "Neuen Link erzeugen", "off")}</div></div></div>
+  <p class="ds-hint">Der Link gilt im Heimnetz, unterwegs per VPN. Wer ihn kennt, kann die Seite benutzen: Gib ihn nur Leuten in deinem Haushalt. Mit „Neuen Link erzeugen“ wird der alte ungültig.</p>` : ""}`); };
+function bindPhone() {
+  on("h-save", b => run(b, "save_app", { enabled: $("h-on").checked, control: $("h-ctl").checked }));
+  on("h-new", b => { if (confirm("Neuen Link erzeugen? Der alte geht dann auf keinem Handy mehr.")) run(b, "new_app_key", {}, "Neuer Link gilt"); });
+  on("h-copy", () => {                                     // navigator.clipboard is missing without https
+    const t = document.createElement("textarea"); t.value = appLink(); t.style.cssText = "position:fixed;opacity:0"; document.body.append(t); t.select();
+    const ok = document.execCommand("copy"); t.remove(); toast(ok ? "Link kopiert" : "Kopieren geht hier nicht, bitte den Link markieren", !ok);
+  });
+  if (D.config.app.enabled) api("app_qr").then(r => { const i = $("h-qr"); if (r.svg && i) { i.src = "data:image/svg+xml;base64," + r.svg; i.hidden = false; } });
+}
+const serviceCard = () => card("Dienst", `<p class="ds-label">${D.version ? "Version " + esc(D.version) + ", läuft" : D.stopped ? "Angehalten" : "Läuft nicht"}</p><div class="ge-btns">${button("v-re", D.version ? "Dienst neu starten" : "Dienst starten", "off")}${D.version ? button("v-stop", "Dienst anhalten", "off") : ""}${button("v-log", "Protokoll", "off")}</div><pre class="ge-log" id="v-out" hidden></pre>`);
+function bindService() {
+  on("v-re", b => run(b, "service", { what: "restart" }, "Dienst gestartet"));
+  on("v-stop", b => run(b, "service", { what: "stop" }, "Dienst angehalten"));
+  on("v-log", async () => { const r = await api("log"), o = $("v-out"); if (r.ok) { o.hidden = false; o.textContent = r.log || "(leer)"; o.scrollTop = o.scrollHeight; } });
+}
+
+async function load() {
+  D = await api("get");
+  if (D.ok && D.box_id !== BOX) choose(D.box_id);
+  await draw();
+}
+async function draw() {
+  if (PHONE && !D.ok) {
+    const [head, text] = D.gone ? ["Link ungültig", "Dieser Link gilt nicht mehr. Hol dir im LoxBerry-Plugin unter „Einstellungen“ den aktuellen."] : D.updating ? ["Update läuft", "Das Plugin wird gerade aktualisiert. Die Seite kommt von selbst wieder."]
+      : D.lost ? ["Keine Verbindung", "Der LoxBerry ist nicht erreichbar. Bist du im WLAN zu Hause oder per VPN verbunden?"] : ["Dienst läuft nicht", "Starte ihn im LoxBerry-Plugin unter „Einstellungen“."];
+    root.innerHTML = `<div class="ge-hero"><div><h1 class="ge-lead">${head}</h1><p class="ge-sub">${text}</p></div>${wallbox("")}</div>`;
+    return;
+  }
+  if (!D.ok) {
+    root.innerHTML = `<h1 class="ge-lead">${D.updating ? "Das Plugin wird gerade aktualisiert" : D.stopped ? "Der Dienst ist angehalten" : "Der Dienst läuft nicht"}</h1>` + (D.updating ? "" : serviceCard());
+    bindService();
+    return;
+  }
+  await ({ overview, history: history_, info, loxone, settings })[TAB]();
+  // more than one charger: a switch below the head of the page
+  root.querySelectorAll(".ge-boxes").forEach(x => x.remove());
+  if (D.chargers.length > 1 && TAB !== "settings") {
+    (root.querySelector(":scope > .ge-top") || root.firstElementChild).insertAdjacentHTML("afterend", `<div class="ge-seg ge-boxes" role="group" aria-label="Lader">${D.chargers.map(b => `<button type="button" data-role="none" data-box="${b.id}" class="${b.id === D.box_id ? "on" : ""}" aria-pressed="${b.id === D.box_id}">${esc(b.title)}</button>`).join("")}</div>`);
+    root.querySelectorAll("[data-box]").forEach(b => { b.onclick = () => { choose(Number(b.dataset.box)); open = ""; dirty = false; load(); }; });
+  }
+}
+if (TAB !== "help") {
+  load();
+  // refreshes by itself, but never while somebody is typing. The settings page stays as it is
+  setInterval(() => { const f = document.activeElement; if (TAB !== "settings" && TAB !== "help" && !dirty && !document.hidden && !(f && root.contains(f) && /INPUT|SELECT/.test(f.tagName))) load(); }, 4000);
+}
+if (PHONE) {
+  document.querySelectorAll(".ge-tab").forEach(t => { t.onclick = e => { e.preventDefault(); go(t.dataset.tab); }; });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && !dirty) load(); });      // back from another app: fresh values at once
+}
+// other page without loading: phone and demo
+function go(tab) {
+  TAB = tab; dirty = false;
+  document.querySelectorAll(".ge-tab").forEach(x => { const on = x.dataset.tab === tab; x.classList.toggle("on", on); if (on) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current"); });
+  if (D) draw();
+  scrollTo(0, 0);
+}
+
+</script>
+<script>startDemo();</script>
+</body></html>

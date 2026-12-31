@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer"><meta name="description" content="Was ein Anbieter wie die Energie AG tun muss, damit Kunden den API-Key ihrer go-e Wallbox bekommen">
+<title>API-Key für go-e Wallboxen freischalten – Anleitung für die Energie AG</title>
+<style>{{CSS}}</style>
+<style>
+body{margin:0;background:#e2e6ee}.dm{max-width:820px;margin:0 auto;padding:24px 14px 48px}
+#ge-app{padding-bottom:20px}
+.st{list-style:none;margin:0!important;padding:0!important;counter-reset:n}
+.st>li{counter-increment:n;position:relative;padding:0 0 18px 52px}.st>li:last-child{padding-bottom:0}
+.st>li::before{content:counter(n);position:absolute;left:0;top:0;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:#006eb8;color:#fff;font-weight:700}
+.st b{display:block;font-size:17px;padding-top:4px}
+.dm pre{margin:0;padding:14px 16px;border-radius:14px;background:#272d3a;color:#eef1ff;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+#m-text{white-space:pre-line}
+@media print{body{background:#fff}.ge-top{background:none;color:#000;border-bottom:1px solid #000}.np{display:none!important}.ds-card{break-inside:avoid;border:1px solid #ccc}}
+</style></head>
+<body><div class="dm"><div id="ge-app"><div id="ge-root">
+<header class="ge-top"><b>API-Key für go-e Wallboxen</b><span class="np"><a style="color:#fff" href="index.html">Zur Demo</a></span></header>
+<div style="padding:4px 8px 0"><h1 class="ge-lead">Was die Energie AG tun muss</h1>
+<p class="ge-sub">Für den Vertrieb und den Kundenservice. Ein Kunde möchte seine go-e Wallbox in die Hausautomation einbinden. Weil die Wallbox in Ihrem Konto verwaltet wird, können nur Sie die Schnittstelle einschalten und den Key herausgeben.</p></div>
+
+<section class="ds-card"><h2 class="ds-title">In fünf Schritten zum API-Key</h2>
+<ol class="st">
+<li><b>Wallbox öffnen</b>Suchen Sie die Wallbox in der go-e App mit Ihrem Verwaltungszugang, anhand der Seriennummer des Kunden. Sie muss online sein.</li>
+<li><b>Einstellungen aufrufen</b>Öffnen Sie „Internet“ und dann „Erweiterte Einstellungen“. Nötig sind mindestens Firmware 052 und App-Version 2.3.</li>
+<li><b>Cloud-API einschalten</b>Aktivieren Sie dort die Cloud-API.</li>
+<li><b>API-Key kopieren</b>Der Key (auch „Token“) steht an derselben Stelle. Die Wallbox erzeugt ihn selbst, er gilt nur für diese eine Wallbox.</li>
+<li><b>Key sicher übergeben</b>Senden Sie dem Kunden den Key auf einem geschützten Weg, zum Beispiel über das Kundenportal. Teilen Sie ihm auch mit, ob er nur mitlesen oder auch steuern darf.</li>
+</ol></section>
+
+<section class="ds-card"><h2 class="ds-title">Das sollten Sie intern klären</h2>
+<ul>
+<li><b>Umfang:</b> go-e beschreibt keinen Key, der nur lesen darf. Wer ihn hat, kann auch Einstellungen der Wallbox ändern. Halten Sie mit dem Kunden fest, was erlaubt ist. Im Plugin lässt sich das Steuern abschalten.</li>
+<li><b>Ihre OCPP-Anbindung:</b> Die Cloud-API ist eine zusätzliche Schnittstelle. Die Verbindung zu Ihrem System muss dafür nicht geändert werden.</li>
+<li><b>Widerruf:</b> Erzeugen Sie in der App einen neuen Key, dann ist der alte ungültig. Oder Sie schalten die Cloud-API wieder aus.</li>
+<li><b>Abrechnung und Förderung:</b> Prüfen Sie, ob Ihr Vertrag oder ein Tarif mit gesteuertem Laden etwas anderes vorsieht.</li>
+</ul></section>
+
+<section class="ds-card"><h2 class="ds-title">Für die Technik</h2>
+<ul>
+<li>Statt über die App geht es auch über die API-Schlüssel der Wallbox: <code>cae</code> auf <code>true</code> schaltet die Cloud-API ein, <code>cak</code> liefert den Key.</li>
+<li>Ob sich beide auch über OCPP setzen lassen, ist nicht dokumentiert. Das kann der Support von go-e beantworten.</li>
+<li>Alternative ohne Key: die lokale HTTP-API v2 in der App erlauben. Sie funktioniert nur im Heimnetz des Kunden.</li></ul>
+<p>So prüfen Sie, ob der Key funktioniert:</p>
+<pre>curl -H "Authorization: Bearer API-KEY" "https://SERIENNUMMER.api.v3.go-e.io/api/status?filter=car,amp,fwv"</pre>
+<p>Die Seriennummer hat 6 Stellen, mit führenden Nullen. Antwort 200: alles in Ordnung. 403: Wallbox offline, Cloud-API aus oder Key falsch. 404: Die Wallbox sendet gerade keine Daten.</p></section>
+
+<section class="ds-card np"><h2 class="ds-title">Für Kunden: Text für die Anfrage</h2>
+<p>Trag deine Daten ein und kopiere den Text in eine E-Mail. Die Eingaben bleiben in deinem Browser.</p>
+<div class="ge-grid"><label class="ds-field">Seriennummer der Wallbox<input class="ds-input" id="m-serial" inputmode="numeric" autocomplete="off"></label><label class="ds-field">Kundennummer<input class="ds-input" id="m-customer" autocomplete="off"></label><label class="ds-field">Dein Name<input class="ds-input" id="m-name" autocomplete="off"></label></div>
+<div class="ge-note" id="m-text"></div>
+<div class="ge-btns"><button type="button" class="ds-btn" id="m-copy">Text kopieren</button><button type="button" class="ds-btn off" id="m-print">Anleitung drucken</button></div></section>
+
+<section class="ds-card"><h2 class="ds-title">Quellen</h2>
+<p>Die Angaben stammen aus der Dokumentation von go-e: <a href="https://github.com/goecharger/go-eCharger-API-v2/blob/main/cloudapi-de.md">Cloud-API</a>, <a href="https://github.com/goecharger/go-eCharger-API-v2/blob/main/http-de.md">lokale HTTP-API</a>. In der App können die Menüs etwas anders heißen.</p>
+<p class="ds-hint">Inoffizielle Seite des LoxBerry-Plugins <a href="https://github.com/alealdata/LoxBerry-Plugin-go-e">go-e Charger</a>. Sie stammt weder von der Energie AG noch von der go-e GmbH und ist mit beiden nicht abgestimmt.</p></section>
+</div></div></div><div id="ge-toast" role="status"></div>
+<script>
+const $ = id => document.getElementById(id);
+function text() {
+  const v = id => $(id).value.trim();
+  return `Betreff: API-Key für meine go-e Wallbox
+
+Guten Tag,
+
+ich möchte meine go-e Wallbox in meine Hausautomation einbinden. Dafür brauche ich den API-Key der go-e Cloud. Da Sie die Wallbox verwalten, können nur Sie ihn freischalten.
+
+Seriennummer: ${v("m-serial") || "______"}
+Kundennummer: ${v("m-customer") || "______"}
+
+Bitte schalten Sie in der go-e App unter „Internet“, „Erweiterte Einstellungen“ die Cloud-API ein und senden Sie mir den dort angezeigten API-Key auf einem sicheren Weg. Falls das nicht möglich ist, hilft mir auch die Freigabe der lokalen HTTP-API v2.
+
+Bitte teilen Sie mir außerdem mit, ob ich Ladestrom sowie Start und Stopp selbst vorgeben darf. Ihre Anbindung über OCPP soll unverändert bleiben.
+
+Eine Anleitung für Ihren Vertrieb finden Sie hier:
+https://alealdata.github.io/LoxBerry-Plugin-go-e/energie-ag.html
+
+Freundliche Grüße
+${v("m-name") || "______"}`;
+}
+const show = () => { $("m-text").textContent = text(); };
+["m-serial", "m-customer", "m-name"].forEach(id => { $(id).oninput = show; }); show();
+$("m-print").onclick = () => print();
+$("m-copy").onclick = async () => {
+  let ok = true; try { await navigator.clipboard.writeText(text()); } catch (e) { ok = false; getSelection().selectAllChildren($("m-text")); }
+  const t = $("ge-toast"); t.textContent = ok ? "Text kopiert" : "Text ist markiert, bitte selbst kopieren"; t.className = "show"; setTimeout(() => { t.className = ""; }, 3500);
+};
+</script></body></html>

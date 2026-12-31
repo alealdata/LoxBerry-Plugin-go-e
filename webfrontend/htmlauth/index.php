@@ -16,7 +16,7 @@ $js = JSON_HEX_TAG | JSON_HEX_AMP;
 <div id="ge-app" class="ds-page"><div id="ge-root"><?php if ($tab === 'help') { ?><h1 class="ge-lead">Hilfe</h1><?php readfile(LBPTEMPLATEDIR . '/de/help.html'); } else echo 'Lade …'; ?></div><?php include 'tabs.php'; ?></div>
 <div id="ge-toast" role="status"></div>
 <script>
-const TAB = <?= json_encode($tab, $js) ?>;
+let TAB = <?= json_encode($tab, $js) ?>;
 const FOLDER = <?= json_encode(LBPPLUGINDIR, $js) ?>;
 const MINISERVERS = <?= json_encode((object)$ms, $js) ?>;
 </script>

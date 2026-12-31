@@ -3,7 +3,6 @@ import json
 import os
 import re
 import sys
-import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -18,13 +17,7 @@ fake.Box()
 S = fake.service(serial="", token="") if "empty" in sys.argv else fake.service()
 
 
-def work():
-    while True:
-        S.wake.clear()
-        S.wake.wait(S.step())
-
-
-threading.Thread(target=work, daemon=True).start()
+S.start_units()
 
 
 class H(BaseHTTPRequestHandler):
@@ -54,7 +47,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send("<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Wallbox</title><link rel=stylesheet href=ui.css><body class=ge-phone><div id=ge-app><main id=ge-root>Lade …</main>"
                                  "<nav class=ge-tabs>%s</nav></div><div id=ge-toast role=status></div><script>let TAB='overview';const APPKEY=%s,MINISERVERS={};</script><script src=ui.js></script>" % (nav, json.dumps(q.get("k", ""))), "text/html")
             return self.send("<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content='width=device-width'><title>go-e</title><link rel=stylesheet href=ui.css><div id=ge-app><div id=ge-root>%s</div><nav class=ge-tabs>%s</nav></div>"
-                             "<div id=ge-toast role=status></div><script>const TAB=%s;const FOLDER='goe',MINISERVERS={'1':'Haus'};</script><script src=ui.js></script>" % (body, nav, json.dumps(tab)), "text/html")
+                             "<div id=ge-toast role=status></div><script>let TAB=%s;const FOLDER='goe',MINISERVERS={'1':'Haus'};</script><script src=ui.js></script>" % (body, nav, json.dumps(tab)), "text/html")
         if u.path == "/ajax.php":
             return self.send(S.handle(dict(q, base="http://192.0.2.1"))["xml"], "application/xml")
         f = os.path.join(PUBLIC, os.path.basename(u.path))

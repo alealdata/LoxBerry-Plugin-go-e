@@ -2,6 +2,9 @@
 
 Bindet eine go-e Wallbox (Gemini, Gemini flex, HOMEfix ab Firmware 052) in Loxone ein, über die go-e-Cloud oder lokal im Heimnetz.
 
+**[Demo ansehen](https://alealdata.github.io/LoxBerry-Plugin-go-e/)** · **[Anleitung für die Energie AG: API-Key freischalten](https://alealdata.github.io/LoxBerry-Plugin-go-e/energie-ag.html)**
+
+- **Mehrere Lader:** bis zu 8 Wallboxen hinzufügen, umschalten und löschen, jede mit eigenen Loxone-Adressen und eigenem Verlauf
 - **Werte:** Ladeleistung, Ströme und Spannungen je Phase, Fahrzeugstatus, geladene Energie, Zählerstand, eingestellter und erlaubter Strom, Temperatur, Fehler, Grund für Laden oder Nichtladen
 - **Befehle:** starten, stoppen, Automatik, Ladestrom, 1-/3-phasig, Energielimit, Lademodus (Eco, Basic, Daily Trip)
 - **Ladeverlauf:** Energie, Dauer und Kosten je Ladung und Monat, mit festem Strompreis oder dem aktuellen Preis über MQTT (etwa aus dem Plugin Strommanager)
@@ -27,6 +30,7 @@ ZIP aus dem [neuesten Release](https://github.com/alealdata/LoxBerry-Plugin-go-e
 - `bin/charger.py` HTTP-API der Wallbox, `bin/goe.py` Dienst, `bin/udp.py` UDP
 - Tests: `python -m unittest discover tests`
 - Oberfläche mit simulierter Wallbox: `python tests/ui_server.py`
+- Demo neu bauen (nach jeder Änderung der Oberfläche): `python demo/make_demo.py`
 - ZIP bauen: `build.ps1`
 
 Inoffizielles Projekt, keine Verbindung zur go-e GmbH. Schnittstelle: <https://github.com/goecharger/go-eCharger-API-v2>

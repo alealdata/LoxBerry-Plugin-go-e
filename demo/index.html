@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer"><meta name="description" content="Demo des LoxBerry-Plugins go-e Charger mit erfundenen Daten">
+<title>go-e Charger für LoxBerry – Demo</title>
+<style>{{CSS}}</style>
+<style>
+body{margin:0;background:#e2e6ee;color:#1f2430;font:16px/1.5 "Open Sans",system-ui,"Segoe UI",Roboto,sans-serif}
+.dm{max-width:820px;margin:0 auto;padding:24px 14px 48px}
+.dm h1{font-size:26px;line-height:1.2;margin:0 0 6px}.dm p{margin:0 0 12px;max-width:70ch}.dm a{color:#005c9c}
+.dm-seg{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 18px}
+.dm-seg button{min-height:44px;border:0;border-radius:22px;padding:0 18px;background:#fff;color:#1f2430;font:600 15px/1.2 inherit;font-family:inherit;cursor:pointer}
+.dm-seg button[aria-pressed=true]{background:#272d3a;color:#fff}
+.dm :focus-visible{outline:3px solid #006eb8;outline-offset:2px}
+.dm-key{margin-top:28px;padding:22px 24px;border-radius:24px;background:#fff}.dm-key h2{margin:0 0 6px;font-size:21px}
+.dm-key a.go{display:inline-flex;align-items:center;min-height:48px;padding:0 22px;border-radius:24px;background:#006eb8;color:#fff;font-weight:700;text-decoration:none}
+.dm footer{margin-top:24px;font-size:14px;color:#4c5160}
+</style></head>
+<body><div class="dm">
+<h1>go-e Charger für LoxBerry</h1>
+<p>Demo der Version {{VERSION}} mit zwei erfundenen Wallboxen. Du kannst alles ausprobieren, auch Lader hinzufügen und löschen. Beim Neuladen beginnt die Demo von vorne. Eine Minute Laden dauert hier eine Sekunde.</p>
+<div class="dm-seg" id="dm-scene" role="group" aria-label="Zustand der gewählten Wallbox"></div>
+<div id="ge-app"><div id="ge-root">Lade …</div><nav class="ge-tabs" aria-label="Seiten">{{NAV}}</nav></div>
+<section class="dm-key"><h2>Noch kein API-Key?</h2>
+<p>Verwaltet ein Anbieter wie die Energie AG deine Wallbox, muss er den Key freischalten. Die Anleitung zeigt Schritt für Schritt, was der Vertrieb dafür tun muss, und enthält einen fertigen Text für deine Anfrage.</p>
+<a class="go" href="energie-ag.html">Anleitung für die Energie AG öffnen</a></section>
+<footer>Inoffizielles Projekt ohne Verbindung zur go-e GmbH oder zur Energie AG. <a href="https://github.com/alealdata/LoxBerry-Plugin-go-e">Quellcode und Download auf GitHub</a></footer>
+</div><div id="ge-toast" role="status"></div>
+<script>
+const DEMO={{DATA}};
+let TAB="overview";const FOLDER="goe",MINISERVERS={"1":"Haus"};
+const startDemo=(()=>{
+{{DEMO}}
+return startDemo;
+})();
+</script>
+<script>
+{{UI}}
+</script>
+<script>startDemo();</script>
+</body></html>
