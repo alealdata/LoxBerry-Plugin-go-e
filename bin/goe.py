@@ -1,0 +1,627 @@
+#!/usr/bin/env python3
+"""LoxBerry plugin go-e: reads a go-eCharger over the go-e cloud (or in the own network), sends the values
+to Loxone by MQTT and UDP and takes commands from Loxone.
+
+goe.py daemon     the service, started by goe.sh
+The web pages talk to it over a unix socket: one line JSON in, one JSON object out.
+"""
+import hmac
+import json
+import math
+import os
+import re
+import secrets
+import signal
+import socket
+import sys
+import threading
+import time
+from xml.sax.saxutils import quoteattr
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import charger  # noqa: E402
+import udp  # noqa: E402
+from charger import Charger, ChargerError  # noqa: E402
+
+VERSION = "0.2.0"
+FOLDER = os.path.basename(HERE) if os.path.basename(os.path.dirname(HERE)) == "plugins" else "goe"
+LBHOME = os.environ.get("LBHOMEDIR") or os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+CFG_FILE = os.path.join(LBHOME, "config", "plugins", FOLDER, "goe.json")
+LOGDIR = os.path.join(LBHOME, "log", "plugins", FOLDER)
+LOG_FILE = os.path.join(LOGDIR, "goe.log")
+GENERAL_JSON = os.path.join(LBHOME, "config", "system", "general.json")
+RAMDIR = os.path.join("/dev/shm", FOLDER) if os.path.isdir("/dev/shm") else LOGDIR
+SOCKET = os.path.join(RAMDIR, "goe.sock")
+HEARTBEAT = os.path.join(RAMDIR, "heartbeat")
+
+DEFAULTS = {
+    "mode": "cloud", "serial": "", "token": "", "address": "",
+    "interval": 15, "interval_idle": 60,
+    "control": True, "trigger_key": "",
+    "mqtt": {"enabled": True, "prefix": "goe"},
+    "udp": {"enabled": False, "ms": "1", "port": 7074},
+}
+FULL_S = 300                    # everything is sent again after this time
+OFFLINE_S = 180                 # so long without data: online = 0
+GAP_S = 5                       # least time between two changes of the same setting
+KEEP_S = 90                     # a command that cannot be delivered is dropped after this time
+TRUST_S = 45                    # so long the value sent counts, the status of the cloud may still be the old one
+BACKOFF_MAX_S = 120
+MIN_A = 6
+LOGIC = {3: "Basic", 4: "Eco", 5: "Daily Trip"}                # names of the go-e app
+
+LABELS = {
+    "online": "Wallbox erreichbar", "car": "Fahrzeugstatus", "connected": "Auto angesteckt", "charging": "Lädt", "allowed": "Laden freigegeben",
+    "power": "Ladeleistung kW", "power_l1": "Leistung L1 kW", "power_l2": "Leistung L2 kW", "power_l3": "Leistung L3 kW",
+    "current_l1": "Strom L1 A", "current_l2": "Strom L2 A", "current_l3": "Strom L3 A",
+    "voltage_l1": "Spannung L1 V", "voltage_l2": "Spannung L2 V", "voltage_l3": "Spannung L3 V", "phases": "Aktive Phasen",
+    "session_kwh": "Geladen seit Anstecken kWh", "total_kwh": "Zählerstand kWh",
+    "amp": "Eingestellter Strom A", "amp_allowed": "Erlaubter Strom A", "amp_max": "Höchster Strom A",
+    "mode": "Ladevorgabe", "logic": "Lademodus", "phase_mode": "Phasenmodus", "limit_kwh": "Energielimit kWh",
+    "temperature": "Temperatur °C", "error": "Fehlercode", "reason": "Grund", "age": "Alter der Daten s", "cmd_failed": "Befehl fehlgeschlagen",
+}
+
+
+class Bad(Exception):
+    """wrong input, text for the user"""
+
+
+# ------------------------------------------------------------------ files
+
+def read_json(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, data):
+    """always 0600: the token is inside"""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+def load_config():
+    raw = read_json(CFG_FILE, {})
+    raw = raw if isinstance(raw, dict) else {}
+    out = {}
+    for k, v in DEFAULTS.items():
+        c = raw.get(k)
+        if isinstance(v, dict):
+            out[k] = dict(v, **{a: b for a, b in (c if isinstance(c, dict) else {}).items() if a in v and type(b) is type(v[a])})
+        else:
+            out[k] = c if type(c) is type(v) else v
+    return out
+
+
+def log(level, text):
+    os.makedirs(LOGDIR, exist_ok=True)
+    try:
+        if os.path.getsize(LOG_FILE) > 1024 * 1024:
+            os.replace(LOG_FILE, LOG_FILE + ".1")
+    except OSError:
+        pass
+    with open(LOG_FILE, "a", encoding="utf-8") as f:
+        f.write("%s %-7s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), level, text))
+
+
+# ------------------------------------------------------------------ MQTT
+
+def mqtt_details():
+    m = (read_json(GENERAL_JSON, {}) or {}).get("Mqtt") or {}
+    try:
+        port = int(m.get("Brokerport") or 1883)
+    except (TypeError, ValueError):
+        port = 1883
+    return {"host": m.get("Brokerhost") or "localhost", "port": port, "user": m.get("Brokeruser") or None, "password": m.get("Brokerpass") or None}
+
+
+class Mqtt:
+    """<prefix>/<value> retained, commands <prefix>/cmd/<command>. Works with paho-mqtt 1.x (Debian 12) and 2.x (Debian 13)"""
+    def __init__(self, prefix, on_command, on_ready):
+        self.prefix, self.on_command, self.on_ready = prefix, on_command, on_ready
+        self.client, self.connected, self.error = None, False, ""
+
+    def start(self):
+        try:
+            import paho.mqtt.client as mqtt
+        except ImportError:
+            self.error = "Python-Modul paho-mqtt fehlt"
+            log("ERROR", self.error)
+            return
+        d = mqtt_details()
+        name = "goe-%d" % os.getpid()
+        c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=name) if hasattr(mqtt, "CallbackAPIVersion") else mqtt.Client(client_id=name)
+        if d["user"]:
+            c.username_pw_set(d["user"], d["password"])
+        c.will_set(self.prefix + "/online", "0", qos=1, retain=True)
+        c.on_connect, c.on_disconnect, c.on_message = self._on_connect, self._on_disconnect, self._on_message
+        c.reconnect_delay_set(2, 60)
+        self.client = c
+        try:
+            c.connect_async(d["host"], d["port"], 30)
+            c.loop_start()
+        except (OSError, ValueError) as e:
+            self.error = "MQTT %s:%s – %s" % (d["host"], d["port"], e)
+            log("ERROR", self.error)
+
+    def _on_connect(self, c, userdata, flags, reason, *props):
+        if reason.is_failure if hasattr(reason, "is_failure") else reason != 0:
+            self.connected, self.error = False, "Der MQTT-Broker lehnt ab (%s)" % reason
+            log("ERROR", self.error)
+            return
+        self.connected, self.error = True, ""
+        c.subscribe(self.prefix + "/cmd/+", 1)
+        log("INFO", "MQTT verbunden")
+        self.on_ready()
+
+    def _on_disconnect(self, *a):
+        if self.connected:
+            log("WARNING", "MQTT getrennt")
+        self.connected = False
+
+    def _on_message(self, c, userdata, msg):
+        if msg.retain:
+            return                                           # an old command must not run again after a restart
+        do, value = msg.topic.rsplit("/", 1)[1], msg.payload[:40].decode("utf-8", "replace").strip()
+        if do in ("start", "stop", "auto") and value == "0":
+            return                                           # the falling edge of a Loxone output
+        try:
+            self.on_command(do, value, "MQTT")
+        except Bad as e:
+            log("WARNING", "Befehl über MQTT abgelehnt: %s" % e)
+
+    def publish(self, key, value):
+        if self.client and self.connected:
+            self.client.publish("%s/%s" % (self.prefix, key), str(value), qos=0, retain=True)
+
+    def stop(self):
+        if self.client:
+            try:
+                if self.connected:
+                    self.client.publish(self.prefix + "/online", "0", qos=1, retain=True).wait_for_publish(2)
+            except (RuntimeError, ValueError):
+                pass
+            self.client.disconnect()
+            self.client.loop_stop()
+
+
+# ------------------------------------------------------------------ commands
+
+def parse_number(text, what):
+    try:
+        v = float(str(text).strip().replace(",", "."))
+    except ValueError:
+        v = math.nan
+    if not math.isfinite(v):
+        raise Bad("%s: Zahl fehlt" % what)
+    return v
+
+
+def parse_command(do, value, raw):
+    """-> (API key, value, text for the user)"""
+    if do in ("start", "stop", "auto"):
+        return {"start": ("frc", 2, "Laden starten"), "stop": ("frc", 1, "Laden stoppen"), "auto": ("frc", 0, "Automatik der Wallbox")}[do]
+    if do == "amp":
+        top, v = charger.max_amp(raw), math.floor(parse_number(value, "Ladestrom") + 1e-6)
+        if v < MIN_A:
+            raise Bad("Ladestrom unter %d A geht nicht, zum Beenden „stop“ verwenden" % MIN_A)
+        v = min(v, top)                                      # Loxone may ask for more than this charger can do
+        return "amp", v, "Ladestrom %d A" % v
+    if do == "phases":
+        v = parse_number(value, "Phasen")
+        if v not in (0, 1, 3):
+            raise Bad("Phasen: 1, 3 oder 0 (automatisch)")
+        return "psm", {0: 0, 1: 1, 3: 2}[int(v)], {0: "Phasen automatisch", 1: "1-phasig laden", 3: "3-phasig laden"}[int(v)]
+    if do == "limit":
+        v = parse_number(value, "Energielimit")
+        if not 0 <= v <= 200:
+            raise Bad("Energielimit: 0 (aus) bis 200 kWh")
+        return "dwo", round(v * 1000) or None, "Energielimit %s kWh" % ("%.1f" % v).replace(".", ",") if v else "Energielimit aus"
+    if do == "logic":
+        v = parse_number(value, "Lademodus")
+        if v not in LOGIC:
+            raise Bad("Lademodus: 3 Basic, 4 Eco oder 5 Daily Trip")
+        return "lmo", int(v), "Lademodus " + LOGIC[v]
+    raise Bad("Unbekannter Befehl")
+
+
+# ------------------------------------------------------------------ service
+
+class Service:
+    def __init__(self):
+        self.cfg = load_config()
+        if not self.cfg["trigger_key"]:
+            self.cfg["trigger_key"] = secrets.token_hex(12)
+            self.save()
+        self.lock = threading.RLock()
+        self.wake = threading.Event()
+        self.running = True
+        self.mqtt = None
+        self.sent, self.full_ts, self.udp_error = {}, 0, ""
+        self.reset()
+
+    def reset(self):
+        """another charger or another way to it"""
+        self.box = self.make_box(self.cfg)
+        self.raw, self.data_ts, self.ok_ts, self.error, self.fails = {}, 0, 0, "", 0
+        self.next_poll, self.quick_until = 0, 0
+        self.pending, self.last_set, self.last_cmd = {}, {}, None
+
+    @staticmethod
+    def make_box(c):
+        if c["mode"] == "local":
+            return Charger("local", address=c["address"], version=VERSION) if c["address"] else None
+        return Charger("cloud", serial=c["serial"], token=c["token"], version=VERSION) if c["serial"] and c["token"] else None
+
+    def save(self):
+        write_json(CFG_FILE, self.cfg)
+
+    # -------------------------------------------------------------- reading
+
+    def poll(self):
+        """one question to the charger; the answer is dropped if the settings changed meanwhile"""
+        box = self.box
+        if not box:
+            return
+        try:
+            raw, ts = box.status()
+            err = ""
+        except ChargerError as e:
+            raw, ts, err = None, 0, str(e)
+        with self.lock:
+            if box is not self.box:
+                return
+            now = time.time()
+            if raw is None:
+                self.fails += 1
+                if err != self.error:
+                    log("WARNING", err)
+                self.error = err
+                self.next_poll = now + min(BACKOFF_MAX_S, self.cfg["interval"] * 2 ** min(self.fails - 1, 4))
+            else:
+                if self.error or not self.ok_ts:
+                    log("INFO", "Wallbox antwortet")
+                self.raw, self.data_ts, self.ok_ts, self.error, self.fails = raw, ts, now, "", 0
+                busy = raw.get("car") in (2, 3, 4)
+                self.next_poll = now + (3 if now < self.quick_until else self.cfg["interval"] if busy else max(self.cfg["interval"], self.cfg["interval_idle"]))
+        self.publish()
+
+    def online(self):
+        return bool(self.ok_ts) and time.time() - self.ok_ts < max(OFFLINE_S, 3 * self.cfg["interval_idle"])
+
+    def values(self):
+        with self.lock:
+            out = charger.values(self.raw)
+            out["online"] = int(self.online())
+            out["cmd_failed"] = int(bool(self.last_cmd and self.last_cmd["state"] == "failed"))
+            if self.data_ts:
+                out["age"] = max(0, int(time.time() - self.data_ts))
+            return out
+
+    def publish(self, full=False):
+        with self.lock:
+            now = time.time()
+            full = full or now - self.full_ts >= FULL_S
+            if full:
+                self.full_ts = now
+            out = self.values()
+            # the age alone is no news: it goes out with the others or once a minute
+            new = {k: v for k, v in out.items() if full or (self.sent.get(k) != v if k != "age" else abs(v - self.sent.get(k, -99)) >= 60)}
+            self.sent = dict(self.sent, **new)
+            c, m = self.cfg["udp"], self.mqtt
+        if not new:
+            return
+        if m:
+            for k, v in new.items():
+                m.publish(k, v)
+        if c["enabled"]:
+            err = udp.send(udp.target_host(LBHOME, c["ms"]), c["port"], [p for _k, p in udp.datagrams(new, "goe")])[1]
+            if err and err != self.udp_error:
+                log("ERROR", err)
+            self.udp_error = err
+
+    # -------------------------------------------------------------- commands
+
+    def command(self, do, value, source):
+        """takes a command; the worker sends it. Only the newest value per setting counts"""
+        with self.lock:
+            if not self.cfg["control"]:
+                raise Bad("Steuern ist in den Einstellungen ausgeschaltet")
+            if not self.box:
+                raise Bad("Der Zugang zur Wallbox ist noch nicht eingetragen")
+            key, v, text = parse_command(do, value, self.raw)
+            now = time.time()
+            if key not in self.pending and self.current(key, now) == (v,):
+                return text + ": ist schon so eingestellt"
+            self.pending[key] = {"value": v, "text": text, "source": source, "ts": now, "next": max(now, self.last_set.get(key, (0,))[0] + GAP_S)}
+            self.last_cmd = {"ts": now, "text": text, "source": source, "state": "waiting", "error": ""}
+        self.wake.set()
+        return text
+
+    def current(self, key, now):
+        """(value,) the charger surely has, () if unknown"""
+        ts, v = self.last_set.get(key, (0, None))
+        if now - ts < TRUST_S:
+            return (v,)
+        return (self.raw[key],) if key in self.raw and self.data_ts > ts and now - self.data_ts < 2 * self.cfg["interval_idle"] else ()
+
+    def send_pending(self):
+        """stop before everything else. -> seconds until the next one is due"""
+        while True:
+            with self.lock:
+                now, box = time.time(), self.box
+                due = sorted((k for k, p in self.pending.items() if p["next"] <= now), key=lambda k: (k != "frc", self.pending[k]["ts"]))
+                if not due or not box:
+                    return min((p["next"] - now for p in self.pending.values()), default=60)
+                key = due[0]
+                p = self.pending[key]
+            err = None
+            try:
+                box.set(key, p["value"])
+            except ChargerError as e:
+                err = e
+            failed = False
+            with self.lock:
+                now = time.time()
+                if box is not self.box:
+                    return 0
+                newest = self.pending.get(key) is p
+                if err is None:
+                    self.last_set[key] = (now, p["value"])
+                    self.quick_until, self.next_poll = now + 15, now + 2
+                    log("INFO", "%s (%s) gesendet" % (p["text"], p["source"]))
+                    if newest:
+                        del self.pending[key]
+                    else:
+                        self.pending[key]["next"] = now + GAP_S
+                    self.note(p, "sent")
+                elif newest and err.retry and now - p["ts"] < KEEP_S:
+                    p["next"] = now + GAP_S
+                elif newest:
+                    del self.pending[key]
+                    failed = True
+                    log("ERROR", "%s (%s) nicht ausgeführt: %s" % (p["text"], p["source"], err))
+                    self.note(p, "failed", str(err))
+            if failed or err is None:
+                self.publish()
+
+    def note(self, p, state, error=""):
+        if self.last_cmd and self.last_cmd["ts"] == p["ts"]:
+            self.last_cmd.update(state=state, error=error)
+
+    # -------------------------------------------------------------- web pages
+
+    def handle(self, q):
+        fn = getattr(self, "op_" + str(q.get("action") or ""), None)
+        if not fn:
+            return {"ok": False, "error": "Unbekannte Aktion"}
+        try:
+            return dict({"ok": True}, **(fn(q) or {}))
+        except (Bad, ChargerError) as e:
+            return {"ok": False, "error": str(e)}
+        except Exception as e:  # noqa: BLE001 - the page needs an answer, the service must go on
+            log("ERROR", "%s: %s: %s" % (q.get("action"), type(e).__name__, e))
+            return {"ok": False, "error": "Interner Fehler, siehe Protokoll"}
+
+    def op_get(self, q):
+        with self.lock:
+            v, raw = self.values(), self.raw
+            c = {k: x for k, x in self.cfg.items() if k != "token"}
+            return {
+                "version": VERSION, "now": time.time(), "config": dict(c, has_token=bool(self.cfg["token"])), "ready": bool(self.box),
+                "values": v, "error": self.error, "data_ts": self.data_ts, "last_cmd": self.last_cmd, "max_amp": charger.max_amp(raw),
+                "text": {"car": charger.CAR.get(v.get("car"), "Unbekannt"), "error": charger.ERR.get(v.get("error"), ""), "reason": charger.REASON.get(v.get("reason"), "")},
+                "box": {"name": str(raw.get("fna") or "")[:60], "type": str(raw.get("typ") or "")[:60], "firmware": str(raw.get("fwv") or "")[:30], "ocpp": raw.get("ocppe") is True},
+                "mqtt": {"connected": bool(self.mqtt and self.mqtt.connected), "error": self.mqtt.error if self.mqtt else ""}, "udp_error": self.udp_error, "labels": LABELS}
+
+    def op_command(self, q):
+        return {"text": self.command(str(q.get("do") or ""), q.get("value", ""), "Webseite")}
+
+    def op_trigger(self, q):
+        """command of Loxone over trigger.php"""
+        if not hmac.compare_digest(str(q.get("key") or "").encode(), self.cfg["trigger_key"].encode()):
+            raise Bad("Schlüssel falsch")
+        return {"text": self.command(str(q.get("do") or ""), q.get("value", ""), "Loxone")}
+
+    def op_save_access(self, q):
+        """saved only if the charger answers, or if the user wants it anyway"""
+        new = dict(self.cfg, mode="local" if q.get("mode") == "local" else "cloud")
+        if new["mode"] == "local":
+            new["address"] = charger.clean_address(q.get("address"))
+            if not new["address"]:
+                raise Bad("Adresse der Wallbox fehlt oder ist ungültig")
+        else:
+            new["serial"] = charger.clean_serial(q.get("serial"))
+            token = str(q.get("token") or "").strip()
+            if token and not re.fullmatch(r"[\x21-\x7e]{8,200}", token):
+                raise Bad("Das Token enthält ungültige Zeichen oder ist zu kurz")
+            new["token"] = token or new["token"]
+            if not new["serial"]:
+                raise Bad("Seriennummer fehlt (Ziffern, steht auf der Wallbox)")
+            if not new["token"]:
+                raise Bad("API-Token fehlt")
+        if q.get("anyway") is not True:
+            try:
+                self.make_box(new).status()
+            except ChargerError as e:
+                return {"ok": False, "error": str(e), "anyway": True}
+        with self.lock:
+            for k in ("mode", "serial", "token", "address"):
+                self.cfg[k] = new[k]
+            self.save()
+            self.reset()
+        log("INFO", "Zugang gespeichert (%s)" % ("Cloud" if new["mode"] == "cloud" else "lokales Netz"))
+        self.poll()
+        self.wake.set()
+        return {}
+
+    def op_remove_access(self, q):
+        with self.lock:
+            self.cfg.update(serial="", token="", address="")
+            self.save()
+            self.reset()
+        log("INFO", "Zugang gelöscht")
+        self.publish()
+        return {}
+
+    def op_save_settings(self, q):
+        def whole(k, low, high, name):
+            v = parse_number(q.get(k), name)
+            if not low <= v <= high or v != int(v):
+                raise Bad("%s: %d bis %d" % (name, low, high))
+            return int(v)
+        with self.lock:
+            new = {"interval": whole("interval", 5, 300, "Abfrage beim Laden"), "interval_idle": whole("interval_idle", 5, 900, "Abfrage ohne Auto"), "control": q.get("control") is True}
+            self.cfg.update(new)
+            if not new["control"]:
+                self.pending = {}
+            self.next_poll = 0
+            self.save()
+        self.wake.set()
+        return {}
+
+    def op_save_transfer(self, q):
+        port = parse_number(q.get("port"), "UDP-Port")
+        if not 1 <= port <= 65535 or port != int(port):
+            raise Bad("UDP-Port: 1 bis 65535")
+        prefix = str(q.get("prefix") or "").strip().strip("/")
+        if not re.fullmatch(r"[A-Za-z0-9_\-]{1,40}(/[A-Za-z0-9_\-]{1,40}){0,3}", prefix):
+            raise Bad("MQTT-Thema: nur Buchstaben, Ziffern, - und _")
+        ms = str(q.get("ms") or "1").strip()
+        if not re.fullmatch(r"[A-Za-z0-9.\-]{1,100}", ms):
+            raise Bad("Miniserver ungültig")
+        new = {"mqtt": {"enabled": q.get("mqtt") is True, "prefix": prefix}, "udp": {"enabled": q.get("udp") is True, "ms": ms, "port": int(port)}}
+        if new["udp"]["enabled"] and new["udp"] != self.cfg["udp"]:
+            known = udp.known_ports(LBHOME, FOLDER)
+            hit = udp.conflicts(known, new["udp"]["port"], udp.resolve(udp.target_host(LBHOME, ms)))
+            if hit:
+                raise Bad("UDP-Port %d benutzt schon: %s. Frei ist %d" % (new["udp"]["port"], hit[0]["source"], udp.suggest(known, 7074)))
+        with self.lock:
+            again = new["mqtt"] != self.cfg["mqtt"]
+            self.cfg.update(new)
+            self.save()
+        if again:
+            self.start_mqtt()
+        self.publish(True)
+        return {}
+
+    def op_new_key(self, q):
+        with self.lock:
+            self.cfg["trigger_key"] = secrets.token_hex(12)
+            self.save()
+        return {}
+
+    def op_template(self, q):
+        return {"xml": template(self.cfg, str(q.get("kind") or "udp"), str(q.get("base") or ""))}
+
+    # -------------------------------------------------------------- running
+
+    def start_mqtt(self):
+        if self.mqtt:
+            self.mqtt.stop()
+        self.mqtt = Mqtt(self.cfg["mqtt"]["prefix"], self.command, lambda: self.publish(True)) if self.cfg["mqtt"]["enabled"] else None
+        if self.mqtt:
+            self.mqtt.start()
+
+    def step(self):
+        """one round of the worker -> seconds to wait"""
+        wait = self.send_pending()
+        if self.box and time.time() >= self.next_poll:
+            self.poll()
+        else:
+            self.publish()                                   # online and age change without an answer, too
+        return max(0.2, min(5, wait, self.next_poll - time.time() if self.box else 5))
+
+    def serve(self):
+        try:
+            os.remove(SOCKET)
+        except OSError:
+            pass
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.bind(SOCKET)
+        os.chmod(SOCKET, 0o600)
+        s.listen(16)
+
+        def answer(c):
+            with c:
+                try:
+                    c.settimeout(10)
+                    with c.makefile("rb") as f:
+                        q = json.loads(f.readline(64 * 1024))
+                    c.settimeout(30)
+                    c.sendall(json.dumps(self.handle(q if isinstance(q, dict) else {}), ensure_ascii=False).encode() + b"\n")
+                except (OSError, ValueError):
+                    pass
+        while self.running:
+            try:
+                c = s.accept()[0]
+            except OSError:
+                time.sleep(0.5)
+                continue
+            threading.Thread(target=answer, args=(c,), daemon=True).start()
+
+    def end(self, *a):
+        self.running = False
+        self.wake.set()
+
+    def run(self):
+        os.makedirs(RAMDIR, mode=0o700, exist_ok=True)
+        log("INFO", "Dienst gestartet (Version %s)" % VERSION)
+        for s in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(s, self.end)
+        self.start_mqtt()
+        threading.Thread(target=self.serve, daemon=True).start()
+        while self.running:
+            self.wake.clear()
+            try:
+                wait = self.step()
+            except Exception as e:  # noqa: BLE001 - logged, the next round may work
+                log("ERROR", "%s: %s" % (type(e).__name__, e))
+                wait = 5
+            try:
+                with open(HEARTBEAT, "w") as f:
+                    f.write(str(int(time.time())))
+            except OSError as e:
+                log("ERROR", "Lebenszeichen nicht schreibbar: %s" % e)
+            self.wake.wait(wait)
+        if self.mqtt:
+            self.mqtt.stop()
+        log("INFO", "Dienst beendet")
+
+
+# ------------------------------------------------------------------ Loxone templates
+
+def template(cfg, kind, base=""):
+    q = lambda s: quoteattr(str(s), {'"': "&quot;"})  # noqa: E731
+    x, note = ['<?xml version="1.0" encoding="utf-8"?>'], q("LoxBerry Plugin go-e Charger")
+    if kind == "out":
+        x.append('<VirtualOut Title="go-e Charger" Comment=%s Address=%s CmdInit="" CloseAfterSend="true" CmdSep="">' % (note, q(base)))
+        url = lambda do, v="": q("/plugins/%s/trigger.php?key=%s&do=%s%s" % (FOLDER, cfg["trigger_key"], do, "&value=" + v if v else ""))  # noqa: E731
+        rows = [("Laden ein/aus", url("start"), url("stop"), False), ("Automatik der Wallbox", url("auto"), '""', False), ("Ladestrom A", url("amp", "<v>"), '""', True),
+                ("Phasen (1, 3, 0 = automatisch)", url("phases", "<v>"), '""', True), ("Energielimit kWh (0 = aus)", url("limit", "<v.1>"), '""', True),
+                ("Lademodus (3 Basic, 4 Eco, 5 Daily Trip)", url("logic", "<v>"), '""', True)]
+        for title, on, off, analog in rows:
+            x.append('\t<VirtualOutCmd Title=%s Comment="" CmdOnMethod="GET" CmdOn=%s CmdOnHTTP="" CmdOnPost="" CmdOffMethod="GET" CmdOff=%s CmdOffHTTP="" CmdOffPost="" Analog="%s" Repeat="0" RepeatRate="0"/>'
+                     % (q(title), on, off, "true" if analog else "false"))
+        return "\r\n".join(x + ["</VirtualOut>", ""])
+    port, mqtt = cfg["udp"]["port"], kind == "mqtt"
+    if mqtt:
+        port = ((read_json(os.path.join(LBHOME, "config", "system", "mqttgateway.json"), {}) or {}).get("Main") or {}).get("udpport") or 11883
+    x.append('<VirtualInUdp Title=%s Comment=%s Address="" Port=%s>' % (q("go-e Charger" + (" MQTT" if mqtt else "")), note, q(port)))
+    for key, title in LABELS.items():
+        check = "MQTT:\\i%s/%s=\\i\\v" % (cfg["mqtt"]["prefix"], key) if mqtt else "goe %s=\\v" % key
+        x.append('\t<VirtualInUdpCmd Title=%s Comment="" Address="" Check=%s Signed="true" Analog="true" SourceValLow="0" DestValLow="0" SourceValHigh="100" DestValHigh="100" DefVal="0" MinVal="-2147483648" MaxVal="2147483647"/>' % (q("go-e " + title), q(check)))
+    return "\r\n".join(x + ["</VirtualInUdp>", ""])
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["daemon"]:
+        Service().run()
+    else:
+        sys.exit("Aufruf: goe.py daemon")

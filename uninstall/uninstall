@@ -1,0 +1,10 @@
+#!/bin/bash
+# Runs as root before the plugin files are removed: stop the service, leave no token behind
+if [ -z "$LBHOMEDIR" ]; then
+    [ -r /etc/environment ] && . /etc/environment
+fi
+[ -n "$LBHOMEDIR" ] || exit 0
+BIN="$LBHOMEDIR/bin/plugins/goe/goe.sh"
+[ -f "$BIN" ] && LBHOMEDIR="$LBHOMEDIR" bash "$BIN" stop >/dev/null 2>&1
+rm -rf /dev/shm/goe "$LBHOMEDIR/data/plugins/goe" "$LBHOMEDIR/data/plugins/goe.upgrade" "$LBHOMEDIR/data/plugins/goe.backup"
+exit 0

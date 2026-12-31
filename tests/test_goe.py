@@ -1,0 +1,277 @@
+import json
+import os
+import socket
+import time
+import unittest
+import xml.dom.minidom
+
+import fake
+from fake import TOKEN, charger, goe
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.box = fake.Box()
+        self.s = fake.service()
+
+    def tearDown(self):
+        self.box.close()
+
+    def ask(self, action, **q):
+        return self.s.handle(dict(q, action=action))
+
+
+class Reading(Base):
+    def test_values(self):
+        self.s.poll()
+        v = self.s.values()
+        want = {"online": 1, "car": 2, "connected": 1, "charging": 1, "allowed": 1, "power": 11.018, "power_l1": 3.672, "current_l2": 15.8, "voltage_l3": 232, "phases": 3, "session_kwh": 8.43,
+                "total_kwh": 1234.6, "amp": 16, "amp_allowed": 16, "mode": 2, "phase_mode": 2, "limit_kwh": 0, "temperature": 38.2, "error": 0, "reason": 3, "cmd_failed": 0}
+        self.assertEqual({k: v.get(k) for k in want}, want)
+        self.assertLessEqual(set(v), set(goe.LABELS))
+        self.assertEqual(set(goe.LABELS) - set(v), set())
+
+    def test_nulls_and_missing(self):
+        v = charger.values({"car": None, "err": None, "acu": None, "nrg": [None] * 16, "tma": None, "dwo": 5000.0, "amp": "x"})
+        self.assertEqual((v["car"], v["error"], v["amp_allowed"], v["limit_kwh"]), (5, 12, 0, 5))
+        self.assertNotIn("amp", v)
+        self.assertNotIn("power", v)
+        self.assertEqual(charger.values({}), {})
+
+    def test_token_only_in_header(self):
+        self.s.poll()
+        self.assertEqual(self.box.auth, ["Bearer " + TOKEN])
+        self.assertNotIn(TOKEN, json.dumps(self.box.queries))
+
+    def test_redirect_is_not_followed(self):
+        self.box.code = 302
+        self.s.poll()
+        self.assertEqual(len(self.box.auth), 1)
+        self.assertIn("302", self.s.error)
+
+    def test_errors_back_off_and_recover(self):
+        for code, text in ((403, "lehnt ab"), (404, "keine Daten"), (500, "Fehler 500")):
+            self.box.code = code
+            self.s.poll()
+            self.assertIn(text, self.s.error)
+        for _ in range(8):
+            self.s.poll()
+        self.assertGreater(self.s.next_poll - time.time(), 100)
+        self.assertEqual(self.s.values(), {"online": 0, "cmd_failed": 0})
+        self.box.code = 0
+        self.s.poll()
+        self.assertEqual((self.s.error, self.s.values()["online"]), ("", 1))
+
+    def test_offline_keeps_values(self):
+        self.s.poll()
+        self.s.ok_ts -= 1000
+        self.s.data_ts -= 1000
+        v = self.s.values()
+        self.assertEqual((v["online"], v["power"]), (0, 11.018))
+        self.assertGreaterEqual(v["age"], 1000)
+
+    def test_online_with_slow_polling(self):
+        self.s.cfg["interval_idle"] = 900
+        self.s.poll()
+        self.s.ok_ts -= 950
+        self.assertEqual(self.s.values()["online"], 1)
+
+    def test_intervals(self):
+        self.s.poll()
+        self.assertAlmostEqual(self.s.next_poll - time.time(), 15, delta=1)
+        self.box.data["car"] = 1
+        self.s.poll()
+        self.assertAlmostEqual(self.s.next_poll - time.time(), 60, delta=1)
+
+    def test_age_from_the_cloud(self):
+        self.box.age = 40
+        self.s.poll()
+        self.assertAlmostEqual(self.s.values()["age"], 40, delta=2)
+
+    def test_local(self):
+        self.box.cloud = False
+        self.assertTrue(self.ask("save_access", mode="local", address=self.box.url)["ok"])
+        self.assertEqual(self.s.values()["car"], 2)
+        self.assertIsNone(self.box.auth[-1])                 # the token never goes to a local address
+        self.assertNotIn("age", self.box.queries[-1][1])
+        self.box.reject = True
+        self.s.command("amp", 10, "x")
+        self.s.send_pending()
+        self.assertEqual(self.s.last_cmd["state"], "failed")
+
+
+class Commands(Base):
+    def setUp(self):
+        super().setUp()
+        self.s.poll()
+
+    def test_all(self):
+        for do, v, want in (("stop", "", ("frc", 1)), ("amp", "10,9", ("amp", 10)), ("phases", "1", ("psm", 1)), ("limit", "12.5", ("dwo", 12500)), ("logic", "4", ("lmo", 4))):
+            self.s.command(do, v, "x")
+            self.s.send_pending()
+            self.assertEqual(self.box.sets[-1], want)
+        self.s.poll()
+        v = self.s.values()
+        self.assertEqual((v["mode"], v["amp"], v["phase_mode"], v["limit_kwh"], v["logic"]), (1, 10, 1, 12.5, 4))
+
+    def test_limit_off_is_null(self):
+        self.box.data["dwo"] = 9000
+        self.s.poll()
+        self.s.command("limit", "0", "x")
+        self.s.send_pending()
+        self.assertEqual(self.box.sets, [("dwo", None)])
+
+    def test_bounds(self):
+        self.assertEqual(goe.parse_command("amp", "32", {"var": 11})[1], 16)
+        self.assertEqual(goe.parse_command("amp", "32", {"var": 22})[1], 32)
+        self.assertEqual(goe.parse_command("amp", "32", {"var": 22, "ama": 20})[1], 20)
+        self.assertEqual(goe.parse_command("amp", "32", {"var": 22, "adi": True})[1], 16)
+        for do, v in (("amp", "5"), ("amp", ""), ("amp", "nan"), ("amp", "inf"), ("phases", "2"), ("limit", "-1"), ("limit", "999"), ("logic", "6"), ("logic", ""), ("cak", "1"), ("", "")):
+            with self.assertRaises(goe.Bad, msg=(do, v)):
+                goe.parse_command(do, v, {})
+
+    def test_newest_counts_and_gap(self):
+        for a in (10, 11, 12):
+            self.s.command("amp", a, "x")
+        self.s.send_pending()
+        self.assertEqual(self.box.sets, [("amp", 12)])
+        self.s.command("amp", 8, "x")
+        wait = self.s.send_pending()
+        self.assertEqual(len(self.box.sets), 1)
+        self.assertTrue(3 < wait <= 5)
+
+    def test_same_value_is_not_sent(self):
+        self.assertIn("schon", self.s.command("amp", 16, "x"))
+        self.assertEqual(self.s.pending, {})
+
+    def test_back_to_the_old_value(self):
+        """the status of the cloud still shows 16 A although 10 A were just sent: 16 A must be sent again"""
+        self.s.command("amp", 10, "x")
+        self.s.send_pending()
+        self.box.data["amp"] = 16
+        self.s.poll()
+        self.s.command("amp", 16, "x")
+        self.assertIn("amp", self.s.pending)
+
+    def test_stop_goes_first(self):
+        self.s.command("amp", 10, "x")
+        self.s.command("stop", "", "x")
+        self.s.send_pending()
+        self.assertEqual([k for k, _ in self.box.sets], ["frc", "amp"])
+
+    def test_retry_then_give_up(self):
+        self.box.code = 404
+        self.s.command("stop", "", "x")
+        self.s.send_pending()
+        self.assertEqual(self.s.last_cmd["state"], "waiting")
+        p = self.s.pending["frc"]
+        p["next"] = 0
+        self.box.code = 0
+        self.s.send_pending()
+        self.assertEqual((self.box.sets, self.s.last_cmd["state"]), ([("frc", 1)], "sent"))
+        self.box.code = 404
+        self.s.command("auto", "", "x")
+        self.s.pending["frc"].update(next=0, ts=time.time() - 200)
+        self.s.last_cmd["ts"] = self.s.pending["frc"]["ts"]
+        self.s.send_pending()
+        self.assertEqual((self.s.pending, self.s.values()["cmd_failed"]), ({}, 1))
+
+    def test_rejected_is_not_repeated(self):
+        self.box.reject = True
+        self.s.command("phases", 1, "x")
+        self.s.send_pending()
+        self.assertEqual((self.s.pending, self.s.last_cmd["state"]), ({}, "failed"))
+
+    def test_control_off(self):
+        self.assertTrue(self.ask("save_settings", interval="10", interval_idle="60", control=False)["ok"])
+        self.assertFalse(self.ask("command", do="stop")["ok"])
+        self.assertFalse(self.ask("trigger", key=self.s.cfg["trigger_key"], do="stop")["ok"])
+
+    def test_trigger_key(self):
+        self.assertEqual(self.ask("trigger", key="falsch", do="stop")["error"], "Schlüssel falsch")
+        self.assertFalse(self.ask("trigger", key="", do="stop")["ok"])
+        self.assertTrue(self.ask("trigger", key=self.s.cfg["trigger_key"], do="stop")["ok"])
+
+    def test_mqtt_messages(self):
+        got = []
+        m = goe.Mqtt("goe", lambda *a: got.append(a), None)
+
+        def msg(topic, payload, retain=False):
+            m._on_message(None, None, type("M", (), {"topic": topic, "payload": payload, "retain": retain}))
+        msg("goe/cmd/amp", b"10")
+        msg("goe/cmd/start", b"0")
+        msg("goe/cmd/start", b"1", True)
+        msg("goe/cmd/stop", b"1")
+        self.assertEqual(got, [("amp", "10", "MQTT"), ("stop", "1", "MQTT")])
+
+
+class Settings(Base):
+    def test_token_is_never_shown(self):
+        self.s.poll()
+        self.assertNotIn(TOKEN, json.dumps(self.ask("get")))
+        self.assertTrue(self.ask("get")["config"]["has_token"])
+        with open(goe.LOG_FILE, encoding="utf-8") as f:
+            self.assertNotIn(TOKEN, f.read())
+
+    def test_access(self):
+        r = self.ask("save_access", serial="1234", token="falsches-token")
+        self.assertEqual((r["ok"], r["anyway"], self.s.cfg["token"]), (False, True, TOKEN))
+        self.assertTrue(self.ask("save_access", serial="1234", token="")["ok"])
+        self.assertEqual((self.s.cfg["serial"], goe.load_config()["token"]), ("001234", TOKEN))
+        self.assertTrue(self.ask("save_access", serial="1234", token="falsches-token", anyway=True)["ok"])
+        self.assertIn("lehnt ab", self.s.error)
+        for q in ({"serial": "12a.evil.com/"}, {"serial": ""}, {"serial": "1", "token": "a\r\nX-Evil: 1"}, {"mode": "local", "address": "a/b?c"}, {"mode": "local", "address": "x@y"}):
+            self.assertFalse(self.ask("save_access", **q)["ok"], q)
+        self.assertTrue(self.ask("remove_access")["ok"])
+        self.assertEqual((goe.load_config()["token"], self.ask("get")["ready"]), ("", False))
+
+    def test_transfer(self):
+        self.assertFalse(self.ask("save_transfer", prefix="a b", port="7074", ms="1")["ok"])
+        self.assertFalse(self.ask("save_transfer", prefix="goe", port="0", ms="1")["ok"])
+        other = os.path.join(fake.HOME, "config", "plugins", "anderes", "a.json")
+        goe.write_json(other, {"udp": {"port": 7074}})
+        r = self.ask("save_transfer", prefix="goe", port="7074", ms="127.0.0.1", udp=True)
+        os.remove(other)
+        self.assertIn("benutzt schon", r["error"])
+
+    def test_udp(self):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.bind(("127.0.0.1", 0))
+        s.settimeout(3)
+        self.s.poll()
+        self.s.cfg["udp"] = {"enabled": True, "ms": "127.0.0.1", "port": s.getsockname()[1]}
+        self.s.publish(True)
+        got = {s.recv(999).decode() for _ in goe.LABELS}
+        s.close()
+        self.assertIn("goe power=11.018", got)
+        self.assertIn("goe online=1", got)
+
+    def test_publish_only_changes(self):
+        sent = []
+        self.s.mqtt = type("M", (), {"publish": lambda _s, k, v: sent.append(k)})()
+        self.s.poll()
+        self.assertEqual(set(sent), set(goe.LABELS))
+        sent.clear()
+        self.box.data["amp"] = 9
+        self.s.poll()
+        self.assertEqual(sent, ["amp"])
+
+    def test_broken_config(self):
+        with open(goe.CFG_FILE, "w") as f:
+            f.write('{"interval": "x", "udp": {"port": "1"}, "mqtt": 5')
+        self.assertEqual(goe.load_config(), goe.DEFAULTS)
+
+    def test_templates(self):
+        for kind in ("udp", "mqtt", "out"):
+            d = xml.dom.minidom.parseString(self.ask("template", kind=kind, base="http://192.0.2.1")["xml"].encode())
+            cmds = d.getElementsByTagName("VirtualOutCmd" if kind == "out" else "VirtualInUdpCmd")
+            self.assertEqual(len(cmds), 6 if kind == "out" else len(goe.LABELS))
+        self.assertEqual(cmds[2].getAttribute("CmdOn"), "/plugins/goe/trigger.php?key=%s&do=amp&value=<v>" % self.s.cfg["trigger_key"])
+
+    def test_versions_match(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "plugin.cfg"), encoding="utf-8") as f:
+            self.assertIn("VERSION=%s\n" % goe.VERSION, f.read())
+
+
+if __name__ == "__main__":
+    unittest.main()

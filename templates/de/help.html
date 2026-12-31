@@ -1,0 +1,31 @@
+<section class="ds-card"><h2 class="ds-title">Zugang über die go-e-Cloud</h2>
+<ol><li>In der go-e App bei der Wallbox „Internet“ und dann „Erweiterte Einstellungen“ öffnen.</li><li>Die Cloud-API einschalten. Die App zeigt danach das API-Token.</li><li>Im Plugin unter „Einstellungen“ Seriennummer und Token eintragen, dann „Prüfen und speichern“.</li></ol>
+<p>Nötig ist mindestens Firmware 052. Ohne Token gibt die go-e-Cloud keine Daten heraus, das Plugin kann das nicht umgehen.</p></section>
+<section class="ds-card"><h2 class="ds-title">Die Wallbox verwaltet ein Anbieter</h2>
+<p>Hat der Anbieter die Wallbox in seinem Konto, etwa die Energie AG, kann nur er die Cloud-API einschalten und das Token weitergeben. Diesen Text kannst du ihm schicken:</p>
+<div class="ge-note"><p>Guten Tag,</p><p>ich möchte meine go-e Wallbox (Seriennummer: ______) in meine Hausautomation einbinden. Bitte schalten Sie dafür in der go-e App unter „Internet“, „Erweiterte Einstellungen“ die Cloud-API ein und senden Sie mir das dort angezeigte API-Token. Alternativ hilft mir die Freigabe der lokalen HTTP-API v2.</p><p>Ihre Steuerung über OCPP bleibt dabei bestehen. Bitte teilen Sie mir auch mit, ob ich Ladestrom sowie Start und Stopp selbst vorgeben darf.</p><p>Freundliche Grüße</p></div>
+<p>Darfst du nur mitlesen, schalte in den Einstellungen „Wallbox steuern“ aus.</p></section>
+<section class="ds-card"><h2 class="ds-title">Werte in Loxone</h2>
+<div class="ge-scroll"><table><tr><th>Wert</th><th>Bedeutung</th></tr>
+<tr><td><code>car</code></td><td>1 kein Auto, 2 lädt, 3 wartet auf das Auto, 4 angesteckt und lädt nicht, 5 Fehler, 0 unbekannt</td></tr>
+<tr><td><code>mode</code></td><td>0 Automatik der Wallbox, 1 gestoppt, 2 gestartet</td></tr>
+<tr><td><code>logic</code></td><td>Lademodus: 3 Basic, 4 Eco, 5 Daily Trip. Er wirkt nur, solange <code>mode</code> 0 ist.</td></tr>
+<tr><td><code>phase_mode</code></td><td>0 automatisch, 1 1-phasig, 2 3-phasig</td></tr>
+<tr><td><code>amp</code>, <code>amp_allowed</code></td><td>Eingestellter Strom und der Strom, den das Auto gerade nehmen darf. Begrenzt der Anbieter, ist der zweite kleiner.</td></tr>
+<tr><td><code>reason</code></td><td>Warum geladen wird oder nicht. 28 heißt: Der Betreiber gibt nicht frei. Der Klartext steht in der Übersicht.</td></tr>
+<tr><td><code>online</code>, <code>age</code></td><td>0, wenn mindestens 3 Minuten keine Daten kamen. Die übrigen Werte bleiben dann auf dem letzten Stand, <code>age</code> zeigt ihr Alter in Sekunden.</td></tr>
+<tr><td><code>cmd_failed</code></td><td>1, wenn der letzte Befehl nicht ausgeführt wurde</td></tr></table></div>
+<p>Verwende in Loxone <code>online</code> als Bedingung, bevor du mit der Leistung rechnest.</p></section>
+<section class="ds-card"><h2 class="ds-title">Steuern</h2>
+<ul><li>„Starten“ erzwingt das Laden, auch gegen einen Zeitplan in der Wallbox. „Automatik“ gibt die Entscheidung zurück an die Wallbox.</li>
+<li>Eco, Basic und Daily Trip sind die Lademodi der go-e App. Preisgrenze, PV-Überschuss und Abfahrtszeit dafür stellst du in der App ein.</li>
+<li>Der Ladestrom geht von 6 A bis zum Höchstwert der Wallbox. Höhere Werte kürzt das Plugin, Kommawerte rundet es ab.</li>
+<li>Dieselbe Einstellung sendet das Plugin höchstens alle 5 Sekunden. Kommen mehr Befehle, zählt der letzte.</li>
+<li>Ist die Cloud nicht erreichbar, versucht es das Plugin 90 Sekunden lang und verwirft den Befehl dann.</li>
+<li>„Gesendet“ heißt, dass die Cloud den Befehl angenommen hat. Ob die Wallbox ihn umsetzt, zeigen die Werte einige Sekunden später.</li></ul>
+<p>Über die Cloud dauert alles ein paar Sekunden. Für PV-Überschuss im Minutentakt reicht das. Als Schutz vor Überlast eignet es sich nicht, dafür muss die Wallbox selbst sorgen.</p></section>
+<section class="ds-card"><h2 class="ds-title">Wenn etwas nicht klappt</h2>
+<ul><li><b>„Die go-e-Cloud lehnt ab“:</b> Die Cloud unterscheidet nicht zwischen falschem Token, ausgeschalteter Cloud-API und einer Wallbox ohne Internet. Prüfe alle drei.</li>
+<li><b>„Der Zugang stimmt, aber …“:</b> Die Wallbox ist gerade offline. Prüfe WLAN oder Mobilfunk.</li>
+<li><b>Neues Token in der App erzeugt:</b> Das alte gilt nicht mehr. Trage das neue in den Einstellungen ein.</li>
+<li><b>Der Ladestrom ändert sich nicht:</b> Vergleiche <code>amp</code> und <code>amp_allowed</code>. Gibt der Betreiber weniger frei, gilt seine Vorgabe.</li></ul></section>
